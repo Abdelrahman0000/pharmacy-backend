@@ -9,6 +9,7 @@ import { BranchProductsModule } from './branch-products/branch-products.module.j
 import { BatchesModule } from './batches/batches.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { SuppliersModule } from './suppliers/suppliers.module.js';
+import { PurchasesModule } from './purchases/purchases.module.js';
 
 
 @Module({
@@ -23,6 +24,7 @@ import { SuppliersModule } from './suppliers/suppliers.module.js';
     BatchesModule,
     InventoryModule,
     SuppliersModule,
+    PurchasesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
