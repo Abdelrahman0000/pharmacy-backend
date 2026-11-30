@@ -21,6 +21,7 @@ model Product {
   imageUrl         String?
   batches          Batch[]
   branches         BranchProduct[]
+  purchaseItems    PurchaseItem[]
 }
 
 model Branch {
@@ -31,6 +32,7 @@ model Branch {
   isActive  Boolean         @default(true)
   products  BranchProduct[]
   inventory Inventory[]
+  purchases Purchase[]
 }
 
 model BranchProduct {
@@ -46,13 +48,14 @@ model BranchProduct {
 }
 
 model Batch {
-  id          Int         @id @default(autoincrement())
-  productId   Int
-  batchNumber String
-  expiryDate  DateTime
-  createdAt   DateTime    @default(now())
-  product     Product     @relation(fields: [productId], references: [id])
-  inventory   Inventory[]
+  id            Int            @id @default(autoincrement())
+  productId     Int
+  batchNumber   String
+  expiryDate    DateTime
+  createdAt     DateTime       @default(now())
+  product       Product        @relation(fields: [productId], references: [id])
+  inventory     Inventory[]
+  purchaseItems PurchaseItem[]
 
   @@unique([productId, batchNumber])
 }
@@ -69,15 +72,16 @@ model Inventory {
   @@unique([branchId, batchId])
   @@index([batchId])
 }
+
 model StockMovement {
   id             Int               @id @default(autoincrement())
   inventoryId    Int
-  type            StockMovementType
-  quantity        Int
-  quantityBefore  Int
-  quantityAfter   Int
-  createdAt       DateTime          @default(now())
-  inventory       Inventory         @relation(fields: [inventoryId], references: [id])
+  type           StockMovementType
+  quantity       Int
+  quantityBefore Int
+  quantityAfter  Int
+  createdAt      DateTime          @default(now())
+  inventory      Inventory         @relation(fields: [inventoryId], references: [id])
 }
 
 enum StockMovementType {
@@ -86,14 +90,54 @@ enum StockMovementType {
   TRANSFER_IN
   TRANSFER_OUT
 }
-model Supplier{
-   id             Int               @id @default(autoincrement())
-name              String
-email             String?
-phone             String
-address           String?
-isActive          Boolean            @default(true)
-   createdAt       DateTime          @default(now())
 
-updatedAt DateTime @updatedAt
+model Supplier {
+  id        Int        @id @default(autoincrement())
+  name      String
+  email     String?
+  phone     String
+  address   String?
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  purchases Purchase[]
+  updatedAt DateTime   @updatedAt
+}
+
+model Purchase {
+  id            Int            @id @default(autoincrement())
+  supplierId    Int
+  branchId      Int
+  invoiceNumber String
+  status        PurchaseStatus @default(DRAFT)
+  totalAmount   Decimal        @default(0) @db.Decimal(12, 2)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  items         PurchaseItem[]
+  supplier      Supplier       @relation(fields: [supplierId], references: [id])
+  branch        Branch         @relation(fields: [branchId], references: [id])
+
+  @@unique([supplierId, invoiceNumber])
+}
+
+model PurchaseItem {
+  id          Int      @id @default(autoincrement())
+  purchaseId  Int
+  productId   Int
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  batchId     Int?
+  createdAt   DateTime @default(now())
+  expiryDate  DateTime
+  batchNumber String
+  product     Product  @relation(fields: [productId], references: [id])
+  batch       Batch?   @relation(fields: [batchId], references: [id])
+  purchase    Purchase @relation(fields: [purchaseId], references: [id])
+
+  @@unique([purchaseId, productId, batchNumber])
+}
+
+enum PurchaseStatus {
+  DRAFT
+  APPROVED
+  CANCELLED
 }
