@@ -133,7 +133,6 @@ model PurchaseItem {
   batch       Batch?   @relation(fields: [batchId], references: [id])
   purchase    Purchase @relation(fields: [purchaseId], references: [id])
 
-  @@unique([purchaseId, productId, batchNumber])
 }
 
 enum PurchaseStatus {
