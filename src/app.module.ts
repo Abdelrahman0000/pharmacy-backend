@@ -8,6 +8,8 @@ import { BranchesModule } from './branches/branches.module.js';
 import { BranchProductsModule } from './branch-products/branch-products.module.js';
 import { BatchesModule } from './batches/batches.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
+import { SuppliersModule } from './suppliers/suppliers.module.js';
+
 
 @Module({
   imports: [
@@ -20,6 +22,7 @@ import { InventoryModule } from './inventory/inventory.module.js';
     BranchProductsModule,
     BatchesModule,
     InventoryModule,
+    SuppliersModule,
   ],
   controllers: [AppController],
   providers: [AppService],
