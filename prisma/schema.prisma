@@ -124,7 +124,7 @@ model PurchaseItem {
   purchaseId  Int
   productId   Int
   quantity    Int
-  unitPrice   Decimal  @db.Decimal(10, 2)
+  unitCost    Decimal  @db.Decimal(10, 2)
   batchId     Int?
   createdAt   DateTime @default(now())
   expiryDate  DateTime
