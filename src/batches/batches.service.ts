@@ -85,4 +85,63 @@ async remove(id:number){
         where:{id:id}
     })
 }
+async createTransactionBatch(
+  tx: Prisma.TransactionClient,
+  createBatchDto: CreateBatchDto,
+) {
+  const product = await tx.product.findFirst({
+    where: {
+      id: createBatchDto.productId,
+      isActive: true,
+    },
+  });
+
+  if (!product) {
+    throw new NotFoundException(
+      'The product is not found or not active',
+    );
+  }
+
+  const existingBatch = await tx.batch.findUnique({
+    where: {
+      productId_batchNumber: {
+        productId: createBatchDto.productId,
+        batchNumber: createBatchDto.batchNumber,
+      },
+    },
+  });
+
+  if (existingBatch) {
+    const existingExpiry = existingBatch.expiryDate
+      .toISOString()
+      .slice(0, 10);
+
+    const requestedExpiry = createBatchDto.expiryDate.slice(0, 10);
+
+    if (existingExpiry !== requestedExpiry) {
+      throw new ConflictException(
+        'This batch number already exists with a different expiry date',
+      );
+    }
+
+    return existingBatch;
+  }
+
+  try {
+    return await tx.batch.create({
+      data: createBatchDto,
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      throw new ConflictException(
+        'This batch already exists',
+      );
+    }
+
+    throw error;
+  }
+}
 }

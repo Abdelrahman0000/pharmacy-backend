@@ -26,11 +26,12 @@ export class InventoryService {
   }
 
   async checkIfBranchIdAndBatchIdExist(
+    tx: Prisma.TransactionClient,
     branchId: number,
     batchId: number,
   ) {
     // 1. Check branch
-    const branch = await this.prisma.branch.findUnique({
+    const branch = await tx.branch.findUnique({
       where: { id: branchId },
     });
 
@@ -41,7 +42,7 @@ export class InventoryService {
     }
 
     // 2. Check batch and its product
-    const batch = await this.prisma.batch.findUnique({
+    const batch = await tx.batch.findUnique({
       where: { id: batchId },
       include: {
         product: true,
@@ -59,7 +60,7 @@ export class InventoryService {
     }
 
     // 3. Check if product is registered in this branch
-    const branchProduct = await this.prisma.branchProduct.findUnique({
+    const branchProduct = await tx.branchProduct.findUnique({
       where: {
         branchId_productId: {
           branchId,
@@ -96,84 +97,39 @@ export class InventoryService {
     return checkInventory.quantity;
   }
 
-  async stockIn(data: StockInDto) {
-    const { branchId, batchId, quantity } = data;
+async stockIn(data: StockInDto) {
+  const maxAttempts = 3;
 
-    await this.checkIfBranchIdAndBatchIdExist(
-      branchId,
-      batchId,
-    );
-
-    const maxAttempts = 3;
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        return await this.prisma.$transaction(
-          async (tx) => {
-            const beforeQuantity =
-              await this.checkExistingInventoryQuantity(
-                tx,
-                branchId,
-                batchId,
-              );
-
-            const inventory = await tx.inventory.upsert({
-              where: {
-                branchId_batchId: {
-                  branchId,
-                  batchId,
-                },
-              },
-              create: {
-                branchId,
-                batchId,
-                quantity,
-              },
-              update: {
-                quantity: {
-                  increment: quantity,
-                },
-              },
-            });
-
-            const movement = await tx.stockMovement.create({
-              data: {
-                inventoryId: inventory.id,
-                type: StockMovementType.STOCK_IN,
-                quantityBefore: beforeQuantity,
-                quantityAfter: beforeQuantity + quantity,
-                quantity,
-              },
-            });
-
-            return {
-              inventory,
-              movement,
-            };
-          },
-          {
-            isolationLevel:
-              Prisma.TransactionIsolationLevel.Serializable,
-          },
-        );
-      } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
-          attempt < maxAttempts
-        ) {
-          continue;
-        }
-
-        throw error;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          return this.stockInWithTransaction(tx, data);
+        },
+        {
+          isolationLevel:
+            Prisma.TransactionIsolationLevel.Serializable,
+        },
+      );
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2034' &&
+        attempt < maxAttempts
+      ) {
+        continue;
       }
+
+      throw error;
     }
   }
+}
 
   async stockOut(data: StockOutDto) {
     const { branchId, batchId, quantity } = data;
 
     await this.checkIfBranchIdAndBatchIdExist(
+      this.prisma,  
       branchId,
       batchId,
     );
@@ -363,11 +319,13 @@ export class InventoryService {
 
     // Validate source and destination branches
     await this.checkIfBranchIdAndBatchIdExist(
+      this.prisma,
       sourceBranchId,
       batchId,
     );
 
     await this.checkIfBranchIdAndBatchIdExist(
+      this.prisma,
       destinationBranchId,
       batchId,
     );
@@ -551,4 +509,56 @@ export class InventoryService {
       },
     };
   }
+ 
+  async stockInWithTransaction(tx: Prisma.TransactionClient, data: StockInDto) {
+    const { branchId, batchId, quantity } = data;
+
+    await this.checkIfBranchIdAndBatchIdExist(
+      tx,
+      branchId,
+      batchId,
+    );
+
+    const beforeQuantity =
+      await this.checkExistingInventoryQuantity(
+        tx,
+        branchId,
+        batchId,
+      );
+
+    const inventory = await tx.inventory.upsert({
+      where: {
+        branchId_batchId: {
+          branchId,
+          batchId,
+        },
+      },
+      create: {
+        branchId,
+        batchId,
+        quantity,
+      },
+      update: {
+        quantity: {
+          increment: quantity,
+        },
+      },
+    });
+
+    const movement = await tx.stockMovement.create({
+      data: {
+        inventoryId: inventory.id,
+        type: StockMovementType.STOCK_IN,
+        quantityBefore: beforeQuantity,
+        quantityAfter: beforeQuantity + quantity,
+        quantity,
+      },
+    });
+
+    return {
+      inventory,
+      movement,
+    };
+  }
+ 
 }

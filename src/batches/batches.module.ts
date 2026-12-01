@@ -6,6 +6,7 @@ import { PrismaModule } from '../prisma/prisma.module.js';
 @Module({
   imports:[PrismaModule],
   controllers: [BatchesController],
-  providers: [BatchesService]
+  providers: [BatchesService],
+  exports: [BatchesService]
 })
 export class BatchesModule {}
