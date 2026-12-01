@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ConflictException,
@@ -11,12 +10,19 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CreatePurchaseItemDto } from './dto/create-purchase-item.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { toZonedTime } from 'date-fns-tz';
+import { fromZonedTime, toZonedTime } from 'date-fns-tz';
+import { GetPurchasesDto } from './dto/get-purchases.dto.js';
 
 @Injectable()
 export class PurchasesService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private egyptDateToUTC(date: string) {
+    return fromZonedTime(
+      `${date}T00:00:00`,
+      'Africa/Cairo',
+    );
+  }
   validateExpiryDates(items: CreatePurchaseItemDto[]) {
     const today = toZonedTime(new Date(), 'Africa/Cairo');
 
@@ -50,10 +56,7 @@ export class PurchasesService {
     }
   }
 
-  async validateSupplier(
-    tx: Prisma.TransactionClient,
-    supplierId: number,
-  ) {
+  async validateSupplier(tx: Prisma.TransactionClient, supplierId: number) {
     const supplier = await tx.supplier.findUnique({
       where: { id: supplierId },
     });
@@ -69,10 +72,7 @@ export class PurchasesService {
     return supplier;
   }
 
-  async validateBranch(
-    tx: Prisma.TransactionClient,
-    branchId: number,
-  ) {
+  async validateBranch(tx: Prisma.TransactionClient, branchId: number) {
     const branch = await tx.branch.findUnique({
       where: { id: branchId },
     });
@@ -106,9 +106,7 @@ export class PurchasesService {
       },
     });
 
-    const existingProductIds = new Set(
-      products.map((product) => product.id),
-    );
+    const existingProductIds = new Set(products.map((product) => product.id));
 
     const missingProductIds = productIds.filter(
       (id) => !existingProductIds.has(id),
@@ -179,17 +177,11 @@ export class PurchasesService {
 
             this.validateExpiryDates(data.items);
 
-            await this.validateProducts(
-              tx,
-              data.items,
-              data.branchId,
-            );
+            await this.validateProducts(tx, data.items, data.branchId);
 
             const countTotalPrice = data.items.reduce(
               (total, item) =>
-                total.add(
-                  new Prisma.Decimal(item.unitCost).mul(item.quantity),
-                ),
+                total.add(new Prisma.Decimal(item.unitCost).mul(item.quantity)),
               new Prisma.Decimal(0),
             );
 
@@ -281,5 +273,188 @@ export class PurchasesService {
     throw new ServiceUnavailableException(
       'Purchase transaction failed after maximum retry attempts',
     );
+  }
+  async findAllPurchases(filters: GetPurchasesDto) {
+    if (filters.startDate && filters.endDate) {
+      if (new Date(filters.startDate) > new Date(filters.endDate)) {
+        throw new BadRequestException(
+          'Start date cannot be later than end date',
+        );
+      }
+    }
+    const where: Prisma.PurchaseWhereInput = {};
+
+    if (filters.supplierId) {
+      where.supplierId = filters.supplierId;
+    }
+    if (filters.branchId) {
+      where.branchId = filters.branchId;
+    }
+    if (filters.status) {
+      where.status = filters.status;
+    }
+    if (filters.invoiceNumber) {
+      where.invoiceNumber = filters.invoiceNumber;
+    }
+
+    if (filters.startDate || filters.endDate) {
+      where.createdAt = {};
+
+      if (filters.startDate) {
+        where.createdAt.gte = this.egyptDateToUTC(
+          filters.startDate,
+        );
+      }
+
+      if (filters.endDate) {
+        const nextDay = new Date(
+          `${filters.endDate}T00:00:00Z`,
+        );
+
+        nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+
+        const nextDayString = nextDay
+          .toISOString()
+          .slice(0, 10);
+
+        where.createdAt.lt = this.egyptDateToUTC(
+          nextDayString,
+        );
+      }
+    }
+    const skip = (filters.page - 1) * filters.limit;
+   const [purchases, total] = await this.prisma.$transaction([
+  this.prisma.purchase.findMany({
+    where,
+    select: {
+      id: true,
+      invoiceNumber: true,
+      status: true,
+      totalAmount: true,
+      createdAt: true,
+
+      supplier: {
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+        },
+      },
+
+      branch: {
+        select: {
+          id: true,
+          name: true,
+          address: true,
+        },
+      },
+
+      items: {
+        select: {
+          id: true,
+          batchNumber: true,
+          quantity: true,
+          unitCost: true,
+          expiryDate: true,
+
+          product: {
+            select: {
+              id: true,
+              name: true,
+              barcode: true,
+            },
+          },
+
+          batch: {
+            select: {
+              id: true,
+              batchNumber: true,
+              expiryDate: true,
+            },
+          },
+        },
+      },
+    },
+    skip,
+    take: filters.limit,
+    orderBy: {
+      createdAt: 'desc',
+      id: 'desc',
+    },
+  }),
+
+  this.prisma.purchase.count({
+    where,
+  }),
+]);
+    return {
+  data: purchases,
+  meta: {
+    total,
+    page: filters.page,
+    limit: filters.limit,
+    totalPages: Math.ceil(total / filters.limit)
+  }
+}
+  }
+  async findPurchaseById(id: number) {
+    const purchase = await this.prisma.purchase.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        status: true,
+        totalAmount: true,
+        createdAt: true,
+
+        supplier: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+          },
+        },
+
+        branch: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+          },
+        },
+
+        items: {
+          select: {
+            id: true,
+            batchNumber: true,
+            quantity: true,
+            unitCost: true,
+            expiryDate: true,
+
+            product: {
+              select: {
+                id: true,
+                name: true,
+                barcode: true,
+              },
+            },
+
+            batch: {
+              select: {
+                id: true,
+                batchNumber: true,
+                expiryDate: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+if (!purchase) {
+      throw new NotFoundException(`Purchase with ID ${id} not found`);
+    }
+
+    return purchase;
   }
 }
