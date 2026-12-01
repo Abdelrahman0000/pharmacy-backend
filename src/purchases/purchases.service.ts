@@ -774,4 +774,40 @@ async approvePurchase(id: number) {
     'Purchase transaction failed after maximum retry attempts',
   );
 }
+async cancelPurchase(id: number) {
+  return await this.prisma.$transaction(async (tx) => {
+    const purchase = await tx.purchase.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+      },
+    });
+
+    if (!purchase) {
+      throw new NotFoundException(
+        `Purchase with ID ${id} not found`,
+      );
+    }
+
+    if (purchase.status !== 'DRAFT') {
+      throw new ConflictException(
+        'Only DRAFT purchases can be cancelled',
+      );
+    }
+
+    await tx.purchaseItem.deleteMany({
+      where: { purchaseId: id },
+    });
+
+    await tx.purchase.delete({
+      where: { id },
+    });
+
+    return {
+      message: 'Purchase cancelled and deleted successfully',
+      purchaseId: id,
+    };
+  });
+}
 }
