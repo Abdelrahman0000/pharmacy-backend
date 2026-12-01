@@ -12,6 +12,7 @@ import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import { GetPurchasesDto } from './dto/get-purchases.dto.js';
+import { UpdatePurchaseDto } from './dto/update-purchase.dto.js';
 
 @Injectable()
 export class PurchasesService {
@@ -457,4 +458,168 @@ if (!purchase) {
 
     return purchase;
   }
+
+async updatePurchase(id: number, data: UpdatePurchaseDto) {
+  if (
+    data.supplierId === undefined &&
+    data.branchId === undefined &&
+    data.invoiceNumber === undefined &&
+    data.items === undefined
+  ) {
+    throw new BadRequestException(
+      'At least one field must be provided for update',
+    );
+  }
+
+  if (data.items !== undefined && data.items.length === 0) {
+    throw new BadRequestException(
+      'Purchase must contain at least one item',
+    );
+  }
+
+  let attempts = 0;
+  const maxAttempts = 3;
+
+  while (attempts < maxAttempts) {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          
+          const currentPurchase = await tx.purchase.findUnique({
+            where: { id },
+          });
+
+          if (!currentPurchase) {
+            throw new NotFoundException(
+              `Purchase with ID ${id} not found`,
+            );
+          }
+
+        
+          if (currentPurchase.status !== 'DRAFT') {
+            throw new ConflictException(
+              `Purchase with ID ${id} cannot be updated because its status is not DRAFT`,
+            );
+          }
+
+          
+          const finalSupplierId =
+            data.supplierId ?? currentPurchase.supplierId;
+
+          const finalBranchId =
+            data.branchId ?? currentPurchase.branchId;
+
+          
+          if (data.supplierId !== undefined) {
+            await this.validateSupplier(tx, finalSupplierId);
+          }
+
+          if (data.branchId !== undefined) {
+            await this.validateBranch(tx, finalBranchId);
+          }
+
+          
+          const updateData: Prisma.PurchaseUpdateInput = {
+            ...(data.supplierId !== undefined && {
+              supplier: {
+                connect: { id: finalSupplierId },
+              },
+            }),
+
+            ...(data.branchId !== undefined && {
+              branch: {
+                connect: { id: finalBranchId },
+              },
+            }),
+
+            ...(data.invoiceNumber !== undefined && {
+              invoiceNumber: data.invoiceNumber,
+            }),
+          };
+
+          
+          if (data.items !== undefined) {
+            this.validateExpiryDates(data.items);
+
+            await this.validateBranch(tx, finalBranchId);
+
+            await this.validateProducts(
+              tx,
+              data.items,
+              finalBranchId,
+            );
+
+            const countTotalPrice = data.items.reduce(
+              (total, item) =>
+                total.add(
+                  new Prisma.Decimal(item.unitCost).mul(item.quantity),
+                ),
+              new Prisma.Decimal(0),
+            );
+
+            updateData.totalAmount = countTotalPrice;
+
+            updateData.items = {
+              deleteMany: {},
+              create: data.items.map((item) => ({
+                batchNumber: item.batchNumber,
+                quantity: item.quantity,
+                unitCost: item.unitCost,
+                expiryDate: item.expiryDate,
+                product: {
+                  connect: { id: item.productId },
+                },
+              })),
+            };
+          }
+
+          
+          return tx.purchase.update({
+            where: { id },
+            data: updateData,
+          });
+        },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        },
+      );
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = error.meta?.target;
+
+        if (
+          Array.isArray(target) &&
+          target.includes('supplierId') &&
+          target.includes('invoiceNumber')
+        ) {
+          throw new ConflictException(
+            'Invoice number already exists for this supplier',
+          );
+        }
+
+        throw new ConflictException(
+          'A record with the same unique value already exists',
+        );
+      }
+
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2034'
+      ) {
+        attempts++;
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  throw new ServiceUnavailableException(
+    'Purchase transaction failed after maximum retry attempts',
+  );
+}
+
 }
