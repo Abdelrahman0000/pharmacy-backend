@@ -138,5 +138,5 @@ model PurchaseItem {
 enum PurchaseStatus {
   DRAFT
   APPROVED
-  CANCELLED
+
 }

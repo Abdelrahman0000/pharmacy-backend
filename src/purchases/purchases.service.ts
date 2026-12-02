@@ -1,3 +1,4 @@
+
 import {
   BadRequestException,
   ConflictException,
@@ -10,7 +11,11 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CreatePurchaseItemDto } from './dto/create-purchase-item.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { fromZonedTime, toZonedTime } from 'date-fns-tz';
+import {
+  fromZonedTime,
+  toZonedTime,
+  formatInTimeZone,
+} from 'date-fns-tz';
 import { GetPurchasesDto } from './dto/get-purchases.dto.js';
 import { UpdatePurchaseDto } from './dto/update-purchase.dto.js';
 import { InventoryService } from '../inventory/inventory.service.js';
@@ -18,14 +23,16 @@ import { BatchesService } from '../batches/batches.service.js';
 
 @Injectable()
 export class PurchasesService {
-  constructor(private readonly prisma: PrismaService , private readonly inventoryService: InventoryService,private readonly batchesService: BatchesService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly inventoryService: InventoryService,
+    private readonly batchesService: BatchesService,
+  ) {}
 
   private egyptDateToUTC(date: string) {
-    return fromZonedTime(
-      `${date}T00:00:00`,
-      'Africa/Cairo',
-    );
+    return fromZonedTime(`${date}T00:00:00`, 'Africa/Cairo');
   }
+
   validateExpiryDates(items: CreatePurchaseItemDto[]) {
     const today = toZonedTime(new Date(), 'Africa/Cairo');
 
@@ -199,7 +206,7 @@ export class PurchasesService {
                     batchNumber: item.batchNumber,
                     quantity: item.quantity,
                     unitCost: item.unitCost,
-                    expiryDate: item.expiryDate,
+                    expiryDate: this.egyptDateToUTC(item.expiryDate),
                     product: {
                       connect: { id: item.productId },
                     },
@@ -277,6 +284,7 @@ export class PurchasesService {
       'Purchase transaction failed after maximum retry attempts',
     );
   }
+
   async findAllPurchases(filters: GetPurchasesDto) {
     if (filters.startDate && filters.endDate) {
       if (new Date(filters.startDate) > new Date(filters.endDate)) {
@@ -285,17 +293,21 @@ export class PurchasesService {
         );
       }
     }
+
     const where: Prisma.PurchaseWhereInput = {};
 
     if (filters.supplierId) {
       where.supplierId = filters.supplierId;
     }
+
     if (filters.branchId) {
       where.branchId = filters.branchId;
     }
+
     if (filters.status) {
       where.status = filters.status;
     }
+
     if (filters.invoiceNumber) {
       where.invoiceNumber = filters.invoiceNumber;
     }
@@ -304,102 +316,93 @@ export class PurchasesService {
       where.createdAt = {};
 
       if (filters.startDate) {
-        where.createdAt.gte = this.egyptDateToUTC(
-          filters.startDate,
-        );
+        where.createdAt.gte = this.egyptDateToUTC(filters.startDate);
       }
 
       if (filters.endDate) {
-        const nextDay = new Date(
-          `${filters.endDate}T00:00:00Z`,
-        );
+        const nextDay = new Date(`${filters.endDate}T00:00:00Z`);
 
         nextDay.setUTCDate(nextDay.getUTCDate() + 1);
 
-        const nextDayString = nextDay
-          .toISOString()
-          .slice(0, 10);
+        const nextDayString = nextDay.toISOString().slice(0, 10);
 
-        where.createdAt.lt = this.egyptDateToUTC(
-          nextDayString,
-        );
+        where.createdAt.lt = this.egyptDateToUTC(nextDayString);
       }
     }
+
     const skip = (filters.page - 1) * filters.limit;
-   const [purchases, total] = await this.prisma.$transaction([
-  this.prisma.purchase.findMany({
-    where,
-    select: {
-      id: true,
-      invoiceNumber: true,
-      status: true,
-      totalAmount: true,
-      createdAt: true,
 
-      supplier: {
+    const [purchases, total] = await this.prisma.$transaction([
+      this.prisma.purchase.findMany({
+        where,
         select: {
           id: true,
-          name: true,
-          phone: true,
-        },
-      },
-
-      branch: {
-        select: {
-          id: true,
-          name: true,
-          address: true,
-        },
-      },
-
-      items: {
-        select: {
-          id: true,
-          batchNumber: true,
-          quantity: true,
-          unitCost: true,
-          expiryDate: true,
-
-          product: {
+          invoiceNumber: true,
+          status: true,
+          totalAmount: true,
+          createdAt: true,
+          supplier: {
             select: {
               id: true,
               name: true,
-              barcode: true,
+              phone: true,
             },
           },
-
-          batch: {
+          branch: {
+            select: {
+              id: true,
+              name: true,
+              address: true,
+            },
+          },
+          items: {
             select: {
               id: true,
               batchNumber: true,
+              quantity: true,
+              unitCost: true,
               expiryDate: true,
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                  barcode: true,
+                },
+              },
+              batch: {
+                select: {
+                  id: true,
+                  batchNumber: true,
+                  expiryDate: true,
+                },
+              },
             },
           },
         },
-      },
-    },
-    skip,
-    take: filters.limit,
-    orderBy: {
-      createdAt: 'desc',
-      id: 'desc',
-    },
-  }),
+        skip,
+        take: filters.limit,
+        orderBy: [
+          { createdAt: 'desc' },
+          { id: 'desc' },
+        ],
+      }),
 
-  this.prisma.purchase.count({
-    where,
-  }),
-]);
+      this.prisma.purchase.count({
+        where,
+      }),
+    ]);
+
     return {
-  data: purchases,
-  meta: {
-    total,
-    page: filters.page,
-    limit: filters.limit,
-    totalPages: Math.ceil(total / filters.limit)
+      data: purchases,
+      meta: {
+        total,
+        page: filters.page,
+        limit: filters.limit,
+        totalPages: Math.ceil(total / filters.limit),
+      },
+    };
   }
-}
-  }
+
   async findPurchaseById(id: number) {
     const purchase = await this.prisma.purchase.findUnique({
       where: { id },
@@ -409,7 +412,6 @@ export class PurchasesService {
         status: true,
         totalAmount: true,
         createdAt: true,
-
         supplier: {
           select: {
             id: true,
@@ -417,7 +419,6 @@ export class PurchasesService {
             phone: true,
           },
         },
-
         branch: {
           select: {
             id: true,
@@ -425,7 +426,6 @@ export class PurchasesService {
             address: true,
           },
         },
-
         items: {
           select: {
             id: true,
@@ -433,7 +433,6 @@ export class PurchasesService {
             quantity: true,
             unitCost: true,
             expiryDate: true,
-
             product: {
               select: {
                 id: true,
@@ -441,7 +440,6 @@ export class PurchasesService {
                 barcode: true,
               },
             },
-
             batch: {
               select: {
                 id: true,
@@ -454,360 +452,375 @@ export class PurchasesService {
       },
     });
 
-if (!purchase) {
+    if (!purchase) {
       throw new NotFoundException(`Purchase with ID ${id} not found`);
     }
 
     return purchase;
   }
 
-async updatePurchase(id: number, data: UpdatePurchaseDto) {
-  if (
-    data.supplierId === undefined &&
-    data.branchId === undefined &&
-    data.invoiceNumber === undefined &&
-    data.items === undefined
-  ) {
-    throw new BadRequestException(
-      'At least one field must be provided for update',
-    );
-  }
-
-  if (data.items !== undefined && data.items.length === 0) {
-    throw new BadRequestException(
-      'Purchase must contain at least one item',
-    );
-  }
-
-  let attempts = 0;
-  const maxAttempts = 3;
-
-  while (attempts < maxAttempts) {
-    try {
-      return await this.prisma.$transaction(
-        async (tx) => {
-          
-          const currentPurchase = await tx.purchase.findUnique({
-            where: { id },
-          });
-
-          if (!currentPurchase) {
-            throw new NotFoundException(
-              `Purchase with ID ${id} not found`,
-            );
-          }
-
-        
-          if (currentPurchase.status !== 'DRAFT') {
-            throw new ConflictException(
-              `Purchase with ID ${id} cannot be updated because its status is not DRAFT`,
-            );
-          }
-
-          
-          const finalSupplierId =
-            data.supplierId ?? currentPurchase.supplierId;
-
-          const finalBranchId =
-            data.branchId ?? currentPurchase.branchId;
-
-          
-          if (data.supplierId !== undefined) {
-            await this.validateSupplier(tx, finalSupplierId);
-          }
-
-          if (data.branchId !== undefined) {
-            await this.validateBranch(tx, finalBranchId);
-          }
-
-          
-          const updateData: Prisma.PurchaseUpdateInput = {
-            ...(data.supplierId !== undefined && {
-              supplier: {
-                connect: { id: finalSupplierId },
-              },
-            }),
-
-            ...(data.branchId !== undefined && {
-              branch: {
-                connect: { id: finalBranchId },
-              },
-            }),
-
-            ...(data.invoiceNumber !== undefined && {
-              invoiceNumber: data.invoiceNumber,
-            }),
-          };
-
-          
-          if (data.items !== undefined) {
-            this.validateExpiryDates(data.items);
-
-            await this.validateBranch(tx, finalBranchId);
-
-            await this.validateProducts(
-              tx,
-              data.items,
-              finalBranchId,
-            );
-
-            const countTotalPrice = data.items.reduce(
-              (total, item) =>
-                total.add(
-                  new Prisma.Decimal(item.unitCost).mul(item.quantity),
-                ),
-              new Prisma.Decimal(0),
-            );
-
-            updateData.totalAmount = countTotalPrice;
-
-            updateData.items = {
-              deleteMany: {},
-              create: data.items.map((item) => ({
-                batchNumber: item.batchNumber,
-                quantity: item.quantity,
-                unitCost: item.unitCost,
-                expiryDate: item.expiryDate,
-                product: {
-                  connect: { id: item.productId },
-                },
-              })),
-            };
-          }
-
-          
-          return tx.purchase.update({
-            where: { id },
-            data: updateData,
-          });
-        },
-        {
-          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        },
+  async updatePurchase(id: number, data: UpdatePurchaseDto) {
+    if (
+      data.supplierId === undefined &&
+      data.branchId === undefined &&
+      data.invoiceNumber === undefined &&
+      data.items === undefined
+    ) {
+      throw new BadRequestException(
+        'At least one field must be provided for update',
       );
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        const target = error.meta?.target;
+    }
 
+    if (data.items !== undefined && data.items.length === 0) {
+      throw new BadRequestException(
+        'Purchase must contain at least one item',
+      );
+    }
+
+    let attempts = 0;
+    const maxAttempts = 3;
+
+    while (attempts < maxAttempts) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const currentPurchase = await tx.purchase.findUnique({
+              where: { id },
+            });
+
+            if (!currentPurchase) {
+              throw new NotFoundException(
+                `Purchase with ID ${id} not found`,
+              );
+            }
+
+            if (currentPurchase.status !== 'DRAFT') {
+              throw new ConflictException(
+                `Purchase with ID ${id} cannot be updated because its status is not DRAFT`,
+              );
+            }
+
+            const finalSupplierId =
+              data.supplierId ?? currentPurchase.supplierId;
+
+            const finalBranchId =
+              data.branchId ?? currentPurchase.branchId;
+
+            if (data.supplierId !== undefined) {
+              await this.validateSupplier(tx, finalSupplierId);
+            }
+
+            if (data.branchId !== undefined) {
+              await this.validateBranch(tx, finalBranchId);
+            }
+
+            const updateData: Prisma.PurchaseUpdateInput = {
+              ...(data.supplierId !== undefined && {
+                supplier: {
+                  connect: { id: finalSupplierId },
+                },
+              }),
+
+              ...(data.branchId !== undefined && {
+                branch: {
+                  connect: { id: finalBranchId },
+                },
+              }),
+
+              ...(data.invoiceNumber !== undefined && {
+                invoiceNumber: data.invoiceNumber,
+              }),
+            };
+
+            if (data.items !== undefined) {
+              this.validateExpiryDates(data.items);
+
+              await this.validateBranch(tx, finalBranchId);
+
+              await this.validateProducts(
+                tx,
+                data.items,
+                finalBranchId,
+              );
+
+              const countTotalPrice = data.items.reduce(
+                (total, item) =>
+                  total.add(
+                    new Prisma.Decimal(item.unitCost).mul(item.quantity),
+                  ),
+                new Prisma.Decimal(0),
+              );
+
+              updateData.totalAmount = countTotalPrice;
+
+              updateData.items = {
+                deleteMany: {},
+                create: data.items.map((item) => ({
+                  batchNumber: item.batchNumber,
+                  quantity: item.quantity,
+                  unitCost: item.unitCost,
+                  expiryDate: this.egyptDateToUTC(item.expiryDate),
+                  product: {
+                    connect: { id: item.productId },
+                  },
+                })),
+              };
+            }
+
+            return tx.purchase.update({
+              where: { id },
+              data: updateData,
+            });
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
         if (
-          Array.isArray(target) &&
-          target.includes('supplierId') &&
-          target.includes('invoiceNumber')
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
         ) {
+          const target = error.meta?.target;
+
+          if (
+            Array.isArray(target) &&
+            target.includes('supplierId') &&
+            target.includes('invoiceNumber')
+          ) {
+            throw new ConflictException(
+              'Invoice number already exists for this supplier',
+            );
+          }
+
           throw new ConflictException(
-            'Invoice number already exists for this supplier',
+            'A record with the same unique value already exists',
           );
         }
 
-        throw new ConflictException(
-          'A record with the same unique value already exists',
-        );
-      }
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034'
+        ) {
+          attempts++;
+          continue;
+        }
 
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2034'
-      ) {
-        attempts++;
-        continue;
+        throw error;
       }
-
-      throw error;
     }
+
+    throw new ServiceUnavailableException(
+      'Purchase transaction failed after maximum retry attempts',
+    );
   }
 
-  throw new ServiceUnavailableException(
-    'Purchase transaction failed after maximum retry attempts',
-  );
-}
-async approvePurchase(id: number) {
-  let attempts = 0;
-  const maxAttempts = 3;
+  async approvePurchase(id: number) {
+    let attempts = 0;
+    const maxAttempts = 3;
 
-  while (attempts < maxAttempts) {
-    try {
-      return await this.prisma.$transaction(
-        async (tx) => {
-          const purchase = await tx.purchase.findUnique({
-            where: { id },
-            select: {
-              id: true,
-              invoiceNumber: true,
-              status: true,
-              totalAmount: true,
-              createdAt: true,
-
-              supplier: {
-                select: {
-                  id: true,
-                  name: true,
-                  phone: true,
-                },
-              },
-
-              branch: {
-                select: {
-                  id: true,
-                  name: true,
-                  address: true,
-                },
-              },
-
-              items: {
-                select: {
-                  id: true,
-                  batchNumber: true,
-                  quantity: true,
-                  unitCost: true,
-                  expiryDate: true,
-
-                  product: {
-                    select: {
-                      id: true,
-                      name: true,
-                      barcode: true,
-                    },
+    while (attempts < maxAttempts) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const purchase = await tx.purchase.findUnique({
+              where: { id },
+              select: {
+                id: true,
+                invoiceNumber: true,
+                status: true,
+                totalAmount: true,
+                createdAt: true,
+                supplier: {
+                  select: {
+                    id: true,
+                    name: true,
+                    phone: true,
                   },
-
-                  batch: {
-                    select: {
-                      id: true,
-                      batchNumber: true,
-                      expiryDate: true,
+                },
+                branch: {
+                  select: {
+                    id: true,
+                    name: true,
+                    address: true,
+                  },
+                },
+                items: {
+                  select: {
+                    id: true,
+                    batchNumber: true,
+                    quantity: true,
+                    unitCost: true,
+                    expiryDate: true,
+                    product: {
+                      select: {
+                        id: true,
+                        name: true,
+                        barcode: true,
+                      },
+                    },
+                    batch: {
+                      select: {
+                        id: true,
+                        batchNumber: true,
+                        expiryDate: true,
+                      },
                     },
                   },
                 },
               },
-            },
-          });
+            });
 
-          if (!purchase) {
-            throw new NotFoundException(
-              `Purchase with ID ${id} not found`,
-            );
-          }
-
-          if (purchase.status !== 'DRAFT') {
-            throw new ConflictException(
-              `Purchase with ID ${id} cannot be approved because its status is not DRAFT`,
-            );
-          }
-
-          if (purchase.items.length === 0) {
-            throw new BadRequestException(
-              'Purchase must contain at least one item to be approved',
-            );
-          }
-
-          const updatedItems = [];
-
-          for (const item of purchase.items) {
-            let batchId = item.batch?.id;
-
-            if (batchId === undefined) {
-              const batch =
-                await this.batchesService.createTransactionBatch(
-                  tx,
-                  {
-                    productId: item.product.id,
-                    batchNumber: item.batchNumber,
-                    expiryDate: item.expiryDate
-                      .toISOString()
-                      .slice(0, 10),
-                  },
-                );
-
-              batchId = batch.id;
+            if (!purchase) {
+              throw new NotFoundException(
+                `Purchase with ID ${id} not found`,
+              );
             }
 
-            const updatedItem =
-              await tx.purchaseItem.update({
+            if (purchase.status !== 'DRAFT') {
+              throw new ConflictException(
+                `Purchase with ID ${id} cannot be approved because its status is not DRAFT`,
+              );
+            }
+
+            if (purchase.items.length === 0) {
+              throw new BadRequestException(
+                'Purchase must contain at least one item to be approved',
+              );
+            }
+
+            const updatedItems = [];
+
+            for (const item of purchase.items) {
+              let batchId = item.batch?.id;
+
+              if (batchId === undefined) {
+                const batch =
+                  await this.batchesService.createTransactionBatch(
+                    tx,
+                    {
+                      productId: item.product.id,
+                      batchNumber: item.batchNumber,
+                      expiryDate: formatInTimeZone(
+                        item.expiryDate,
+                        'Africa/Cairo',
+                        'yyyy-MM-dd',
+                      ),
+                    },
+                  );
+
+                batchId = batch.id;
+              }
+
+              const updatedItem = await tx.purchaseItem.update({
                 where: { id: item.id },
                 data: { batchId },
               });
 
-            await this.inventoryService.stockInWithTransaction(
-              tx,
-              {
-                branchId: purchase.branch.id,
-                batchId,
-                quantity: item.quantity,
-              },
-            );
+              await this.inventoryService.stockInWithTransaction(
+                tx,
+                {
+                  branchId: purchase.branch.id,
+                  batchId,
+                  quantity: item.quantity,
+                },
+              );
 
-            updatedItems.push(updatedItem);
-          }
+              updatedItems.push(updatedItem);
+            }
 
-          const updatedPurchase =
-            await tx.purchase.update({
+            const updatedPurchase = await tx.purchase.update({
               where: { id },
               data: { status: 'APPROVED' },
             });
 
-          return {
-            purchase: updatedPurchase,
-            items: updatedItems,
-          };
-        },
-        {
-          isolationLevel:
-            Prisma.TransactionIsolationLevel.Serializable,
-        },
-      );
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2034'
-      ) {
-        attempts++;
-        continue;
-      }
+            return {
+              purchase: updatedPurchase,
+              items: updatedItems,
+            };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034'
+        ) {
+          attempts++;
+          continue;
+        }
 
-      throw error;
+        throw error;
+      }
     }
+
+    throw new ServiceUnavailableException(
+      'Purchase transaction failed after maximum retry attempts',
+    );
   }
 
-  throw new ServiceUnavailableException(
-    'Purchase transaction failed after maximum retry attempts',
-  );
-}
-async cancelPurchase(id: number) {
-  return await this.prisma.$transaction(async (tx) => {
-    const purchase = await tx.purchase.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        status: true,
-      },
-    });
+  async cancelPurchase(id: number) {
+    let attempts = 0;
+    const maxAttempts = 3;
 
-    if (!purchase) {
-      throw new NotFoundException(
-        `Purchase with ID ${id} not found`,
-      );
+    while (attempts < maxAttempts) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const purchase = await tx.purchase.findUnique({
+              where: { id },
+              select: {
+                id: true,
+                status: true,
+              },
+            });
+
+            if (!purchase) {
+              throw new NotFoundException(
+                `Purchase with ID ${id} not found`,
+              );
+            }
+
+            if (purchase.status !== 'DRAFT') {
+              throw new ConflictException(
+                'Only DRAFT purchases can be cancelled',
+              );
+            }
+
+            await tx.purchaseItem.deleteMany({
+              where: { purchaseId: id },
+            });
+
+            await tx.purchase.delete({
+              where: { id },
+            });
+
+            return {
+              message: 'Purchase cancelled and deleted successfully',
+              purchaseId: id,
+            };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034'
+        ) {
+          attempts++;
+          continue;
+        }
+
+        throw error;
+      }
     }
 
-    if (purchase.status !== 'DRAFT') {
-      throw new ConflictException(
-        'Only DRAFT purchases can be cancelled',
-      );
-    }
-
-    await tx.purchaseItem.deleteMany({
-      where: { purchaseId: id },
-    });
-
-    await tx.purchase.delete({
-      where: { id },
-    });
-
-    return {
-      message: 'Purchase cancelled and deleted successfully',
-      purchaseId: id,
-    };
-  });
-}
+    throw new ServiceUnavailableException(
+      'Purchase cancellation failed after maximum retry attempts',
+    );
+  }
 }
