@@ -10,12 +10,16 @@ import { createHash, randomBytes } from 'crypto';
 import { EmailService } from '../email/email.service.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
 import { LoginCustomerDto } from './dto/login-customer.dto.js';
+import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
+import { PasswordService } from '../password/Password.service.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
 
 @Injectable()
 export class CustomersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    private readonly passwordService: PasswordService,
   ) {}
 
   async registerCustomer(data: RegisterCustomerDto) {
@@ -120,5 +124,76 @@ export class CustomersService {
     }
     const { password, ...customerWithoutPassword } = customer;
     return customerWithoutPassword;
+  }
+  async forgotPassword(data: ForgotPasswordEmailDto) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { email: data.email },
+    });
+    if (!customer) {
+      return { message: 'If the email exists, a reset link will be sent' };
+    }
+
+    const token = randomBytes(32).toString('hex');
+    const hashedToken = createHash('sha256').update(token).digest('hex');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.deleteMany({
+        where: { customerId: customer.id },
+      });
+      await tx.passwordResetToken.create({
+        data: {
+          customerId: customer.id,
+          token: hashedToken,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        },
+      });
+    });
+    await this.passwordService.sendPasswordResetEmail(customer.email, token);
+    return { message: 'If the email exists, a reset link will be sent' };
+  }
+
+  async resetPassword(data: ResetPasswordDto) {
+    const hashedToken = createHash('sha256').update(data.token).digest('hex');
+
+    const existingToken = await this.prisma.passwordResetToken.findUnique({
+      where: { token: hashedToken },
+    });
+
+    if (!existingToken || existingToken.expiresAt <= new Date()) {
+      throw new BadRequestException('Invalid or expired token');
+    }
+
+    const hashedPassword = await argon2.hash(data.password);
+
+    return this.prisma.$transaction(async (tx) => {
+      const deletedToken = await tx.passwordResetToken.deleteMany({
+        where: {
+          token: hashedToken,
+          expiresAt: { gt: new Date() },
+        },
+      });
+
+      if (deletedToken.count !== 1) {
+        throw new BadRequestException('Invalid or expired token');
+      }
+
+      const customer = await tx.customer.update({
+        where: { id: existingToken.customerId },
+        data: { password: hashedPassword },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          address: true,
+          isEmailVerified: true,
+          isActive: true,
+        },
+      });
+
+      return {
+        message: 'Password reset successfully',
+        customer,
+      };
+    });
   }
 }

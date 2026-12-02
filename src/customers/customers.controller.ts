@@ -3,6 +3,8 @@ import { CustomersService } from './customers.service.js';
 import { RegisterCustomerDto } from './dto/register-customer.dto.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
 import { LoginCustomerDto } from './dto/login-customer.dto.js';
+import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
 
 @Controller('customers')
 export class CustomersController {
@@ -19,5 +21,13 @@ export class CustomersController {
   @Post('login')
   async loginCustomer(@Body() data: LoginCustomerDto) {
     return this.customersService.loginCustomer(data);
+  }
+  @Post('forgot-password')
+  async forgotPassword(@Body() data: ForgotPasswordEmailDto) {
+    return this.customersService.forgotPassword(data);
+  }
+  @Post('reset-password')
+  async resetPassword(@Body() data: ResetPasswordDto) {
+    return this.customersService.resetPassword(data);
   }
 }

@@ -152,9 +152,22 @@ model Customer {
   createdAt               DateTime                 @default(now())
   updatedAt               DateTime                 @updatedAt
   emailVerificationTokens EmailVerificationToken[]
+  passwordResetTokens     PasswordResetToken[]
 }
 
 model EmailVerificationToken {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  token      String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+model PasswordResetToken {
   id         Int      @id @default(autoincrement())
   customerId Int
   token      String   @unique
