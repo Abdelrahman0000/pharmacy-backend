@@ -22,6 +22,7 @@ model Product {
   batches          Batch[]
   branches         BranchProduct[]
   purchaseItems    PurchaseItem[]
+  salesItems       SalesItem[]
 }
 
 model Branch {
@@ -33,6 +34,7 @@ model Branch {
   products  BranchProduct[]
   inventory Inventory[]
   purchases Purchase[]
+  sales     Sales[]
 }
 
 model BranchProduct {
@@ -56,6 +58,7 @@ model Batch {
   product       Product        @relation(fields: [productId], references: [id])
   inventory     Inventory[]
   purchaseItems PurchaseItem[]
+  salesItems    SalesItem[]
 
   @@unique([productId, batchNumber])
 }
@@ -153,6 +156,7 @@ model Customer {
   updatedAt               DateTime                 @updatedAt
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
+  sales                   Sales[]
 }
 
 model EmailVerificationToken {
@@ -177,4 +181,41 @@ model PasswordResetToken {
   customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
 
   @@index([customerId])
+}
+
+model Sales {
+  id            Int         @id @default(autoincrement())
+  customerId    Int?
+  branchId      Int
+  invoiceNumber String      @unique
+  status        SalesStatus @default(COMPLETED)
+  totalAmount   Decimal     @default(0) @db.Decimal(12, 2)
+  subTotal      Decimal     @default(0) @db.Decimal(12, 2)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  items         SalesItem[]
+  branch        Branch      @relation(fields: [branchId], references: [id])
+  customer      Customer?   @relation(fields: [customerId], references: [id])
+}
+
+model SalesItem {
+  id        Int      @id @default(autoincrement())
+  salesId   Int
+  productId Int
+  quantity  Int
+  unitPrice Decimal  @db.Decimal(10, 2)
+  batchId   Int
+  createdAt DateTime @default(now())
+  batch     Batch    @relation(fields: [batchId], references: [id])
+  product   Product  @relation(fields: [productId], references: [id])
+  sales     Sales    @relation(fields: [salesId], references: [id])
+
+  @@index([salesId])
+  @@index([productId])
+  @@index([batchId])
+}
+
+enum SalesStatus {
+  COMPLETED
+  CANCELLED
 }
