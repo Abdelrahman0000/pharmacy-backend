@@ -12,6 +12,7 @@ import { SuppliersModule } from './suppliers/suppliers.module.js';
 import { PurchasesModule } from './purchases/purchases.module.js';
 import { CustomersModule } from './customers/customers.module.js';
 import { EmailModule } from './email/email.module.js';
+import { SalesModule } from './sales/sales.module.js';
 
 
 @Module({
@@ -29,6 +30,7 @@ import { EmailModule } from './email/email.module.js';
     PurchasesModule,
     CustomersModule,
     EmailModule,
+    SalesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
