@@ -1,9 +1,15 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegisterCustomerDto } from './dto/register-customer.dto.js';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'crypto';
 import { EmailService } from '../email/email.service.js';
+import { VerifyEmailDto } from './dto/verify-email.dto.js';
+import { LoginCustomerDto } from './dto/login-customer.dto.js';
 
 @Injectable()
 export class CustomersService {
@@ -63,5 +69,56 @@ export class CustomersService {
       result.verificationToken,
     );
     return result.customer;
+  }
+  async verifyEmail(token: VerifyEmailDto) {
+    const hashedToken = createHash('sha256').update(token.token).digest('hex');
+    const existingToken = await this.prisma.emailVerificationToken.findUnique({
+      where: { token: hashedToken },
+    });
+    if (!existingToken) {
+      throw new BadRequestException('Invalid or expired token');
+    }
+    if (existingToken.expiresAt < new Date()) {
+      throw new BadRequestException('Token has expired');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.customer.update({
+        where: { id: existingToken.customerId },
+        data: { isEmailVerified: true },
+      });
+      await tx.emailVerificationToken.delete({
+        where: { token: hashedToken },
+      });
+      return { message: 'Email verified successfully' };
+    });
+  }
+  async loginCustomer(data: LoginCustomerDto) {
+    if (!data.email || !data.password) {
+      throw new BadRequestException('Email and password are required');
+    }
+
+    const customer = await this.prisma.customer.findUnique({
+      where: { email: data.email },
+    });
+
+    if (!customer) {
+      throw new BadRequestException('Invalid email or password');
+    }
+
+    const isPasswordValid = await argon2.verify(
+      customer.password,
+      data.password,
+    );
+    if (!isPasswordValid) {
+      throw new BadRequestException('Invalid email or password');
+    }
+    if (!customer.isEmailVerified) {
+      throw new BadRequestException('Email is not verified');
+    }
+    if (customer.isActive === false) {
+      throw new BadRequestException('Account is deactivated');
+    }
+    const { password, ...customerWithoutPassword } = customer;
+    return customerWithoutPassword;
   }
 }
