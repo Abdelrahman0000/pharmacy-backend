@@ -29,12 +29,14 @@
     "@nestjs/platform-express": "^12.0.1",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "argon2": "^0.45.2",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "date-fns": "^4.4.0",
     "date-fns-tz": "^3.2.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
+    "resend": "^6.41.0",
     "rxjs": "^7.8.1"
   },
   "devDependencies": {

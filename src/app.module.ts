@@ -11,6 +11,7 @@ import { InventoryModule } from './inventory/inventory.module.js';
 import { SuppliersModule } from './suppliers/suppliers.module.js';
 import { PurchasesModule } from './purchases/purchases.module.js';
 import { CustomersModule } from './customers/customers.module.js';
+import { EmailModule } from './email/email.module.js';
 
 
 @Module({
@@ -27,6 +28,7 @@ import { CustomersModule } from './customers/customers.module.js';
     SuppliersModule,
     PurchasesModule,
     CustomersModule,
+    EmailModule,
   ],
   controllers: [AppController],
   providers: [AppService],
