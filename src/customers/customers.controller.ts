@@ -1,4 +1,11 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+} from '@nestjs/common';
 import { CustomersService } from './customers.service.js';
 import { RegisterCustomerDto } from './dto/register-customer.dto.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
@@ -10,8 +17,12 @@ import { ResetPasswordDto } from './dto/reset-password.dto.js';
 export class CustomersController {
   constructor(private readonly customersService: CustomersService) {}
   @Get()
-  async findAllUser() {
+  async findAllCustomer() {
     return this.customersService.findAllUser();
+  }
+  @Get(':id')
+  async findOneCustomer(@Param('id', ParseIntPipe) id: number) {
+    return this.customersService.findCustomerById(id);
   }
   @Post('register')
   async registerCustomer(@Body() data: RegisterCustomerDto) {

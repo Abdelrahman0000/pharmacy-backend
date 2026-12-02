@@ -209,4 +209,24 @@ export class CustomersService {
       },
     });
   }
+  async findCustomerById(id: number) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: id },
+      select: {
+        id: true,
+        name: true,
+        address: true,
+        email: true,
+        phone: true,
+        isActive: true,
+        isPhoneVerified: true,
+      },
+    });
+    if (!customer) {
+      throw new BadRequestException(
+        `there is no customer with this id : ${id}`,
+      );
+    }
+    return customer;
+  }
 }
