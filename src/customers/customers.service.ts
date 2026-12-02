@@ -196,4 +196,17 @@ export class CustomersService {
       };
     });
   }
+  async findAllUser() {
+    return this.prisma.customer.findMany({
+      select: {
+        id: true,
+        name: true,
+        address: true,
+        email: true,
+        phone: true,
+        isActive: true,
+        isPhoneVerified: true,
+      },
+    });
+  }
 }
