@@ -86,14 +86,13 @@ model StockMovement {
   createdAt      DateTime          @default(now())
   inventory      Inventory         @relation(fields: [inventoryId], references: [id])
 }
-
 enum StockMovementType {
   STOCK_IN
   STOCK_OUT
+  STOCK_RETURN
   TRANSFER_IN
   TRANSFER_OUT
 }
-
 model Supplier {
   id        Int        @id @default(autoincrement())
   name      String
@@ -196,6 +195,7 @@ model Sales {
   items         SalesItem[]
   branch        Branch      @relation(fields: [branchId], references: [id])
   customer      Customer?   @relation(fields: [customerId], references: [id])
+  returns       SalesReturn[]
 }
 
 model SalesItem {
@@ -209,12 +209,36 @@ model SalesItem {
   product   Product  @relation(fields: [productId], references: [id])
   sales     Sales    @relation(fields: [salesId], references: [id])
   batch     Batch    @relation(fields: [batchId], references: [id])
-
+returnItems SalesReturnItem[]
   @@index([salesId])
   @@index([productId])
   @@index([batchId])
 }
+model SalesReturn {
+  id            Int               @id @default(autoincrement())
+  salesId       Int
+  returnNumber  String            @unique
+  totalAmount   Decimal           @default(0) @db.Decimal(12, 2)
+  createdAt     DateTime          @default(now())
+  sales         Sales             @relation(fields: [salesId], references: [id])
+  items         SalesReturnItem[]
 
+  @@index([salesId])
+}
+
+model SalesReturnItem {
+  id           Int         @id @default(autoincrement())
+  salesReturnId Int
+  salesItemId  Int
+  quantity     Int
+  unitPrice    Decimal     @db.Decimal(10, 2)
+  createdAt    DateTime    @default(now())
+  salesReturn  SalesReturn @relation(fields: [salesReturnId], references: [id])
+  salesItem    SalesItem   @relation(fields: [salesItemId], references: [id])
+
+  @@index([salesReturnId])
+  @@index([salesItemId])
+}
 enum SalesStatus {
   COMPLETED
   CANCELLED
