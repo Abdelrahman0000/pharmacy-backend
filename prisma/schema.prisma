@@ -86,6 +86,7 @@ model StockMovement {
   createdAt      DateTime          @default(now())
   inventory      Inventory         @relation(fields: [inventoryId], references: [id])
 }
+
 enum StockMovementType {
   STOCK_IN
   STOCK_OUT
@@ -93,6 +94,7 @@ enum StockMovementType {
   TRANSFER_IN
   TRANSFER_OUT
 }
+
 model Supplier {
   id        Int        @id @default(autoincrement())
   name      String
@@ -183,62 +185,65 @@ model PasswordResetToken {
 }
 
 model Sales {
-  id            Int         @id @default(autoincrement())
+  id            Int           @id @default(autoincrement())
   customerId    Int?
   branchId      Int
-  invoiceNumber String      @unique
-  status        SalesStatus @default(COMPLETED)
-  totalAmount   Decimal     @default(0) @db.Decimal(12, 2)
-  subTotal      Decimal     @default(0) @db.Decimal(12, 2)
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  invoiceNumber String        @unique
+  status        SalesStatus   @default(COMPLETED)
+  totalAmount   Decimal       @default(0) @db.Decimal(12, 2)
+  subTotal      Decimal       @default(0) @db.Decimal(12, 2)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
   items         SalesItem[]
-  branch        Branch      @relation(fields: [branchId], references: [id])
-  customer      Customer?   @relation(fields: [customerId], references: [id])
+  branch        Branch        @relation(fields: [branchId], references: [id])
+  customer      Customer?     @relation(fields: [customerId], references: [id])
   returns       SalesReturn[]
 }
 
 model SalesItem {
-  id        Int      @id @default(autoincrement())
-  salesId   Int
-  productId Int
-  quantity  Int
-  unitPrice Decimal  @db.Decimal(10, 2)
-  batchId   Int
-  createdAt DateTime @default(now())
-  product   Product  @relation(fields: [productId], references: [id])
-  sales     Sales    @relation(fields: [salesId], references: [id])
-  batch     Batch    @relation(fields: [batchId], references: [id])
-returnItems SalesReturnItem[]
+  id          Int               @id @default(autoincrement())
+  salesId     Int
+  productId   Int
+  quantity    Int
+  unitPrice   Decimal           @db.Decimal(10, 2)
+  batchId     Int
+  createdAt   DateTime          @default(now())
+  product     Product           @relation(fields: [productId], references: [id])
+  sales       Sales             @relation(fields: [salesId], references: [id])
+  batch       Batch             @relation(fields: [batchId], references: [id])
+  returnItems SalesReturnItem[]
+
   @@index([salesId])
   @@index([productId])
   @@index([batchId])
 }
+
 model SalesReturn {
-  id            Int               @id @default(autoincrement())
-  salesId       Int
-  returnNumber  String            @unique
-  totalAmount   Decimal           @default(0) @db.Decimal(12, 2)
-  createdAt     DateTime          @default(now())
-  sales         Sales             @relation(fields: [salesId], references: [id])
-  items         SalesReturnItem[]
+  id           Int               @id @default(autoincrement())
+  salesId      Int
+  returnNumber String            @unique
+  totalAmount  Decimal           @default(0) @db.Decimal(12, 2)
+  createdAt    DateTime          @default(now())
+  sales        Sales             @relation(fields: [salesId], references: [id])
+  items        SalesReturnItem[]
 
   @@index([salesId])
 }
 
 model SalesReturnItem {
-  id           Int         @id @default(autoincrement())
+  id            Int         @id @default(autoincrement())
   salesReturnId Int
-  salesItemId  Int
-  quantity     Int
-  unitPrice    Decimal     @db.Decimal(10, 2)
-  createdAt    DateTime    @default(now())
-  salesReturn  SalesReturn @relation(fields: [salesReturnId], references: [id])
-  salesItem    SalesItem   @relation(fields: [salesItemId], references: [id])
+  salesItemId   Int
+  quantity      Int
+  unitPrice     Decimal     @db.Decimal(10, 2)
+  createdAt     DateTime    @default(now())
+  salesReturn   SalesReturn @relation(fields: [salesReturnId], references: [id])
+  salesItem     SalesItem   @relation(fields: [salesItemId], references: [id])
 
   @@index([salesReturnId])
   @@index([salesItemId])
 }
+
 enum SalesStatus {
   COMPLETED
   CANCELLED
