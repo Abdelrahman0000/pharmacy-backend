@@ -1,4 +1,3 @@
-
 import {
   Injectable,
   NotFoundException,
@@ -19,10 +18,7 @@ export class InventoryService {
   constructor(private readonly prisma: PrismaService) {}
 
   private egyptDateToUTC(date: string) {
-    return fromZonedTime(
-      `${date}T00:00:00`,
-      'Africa/Cairo',
-    );
+    return fromZonedTime(`${date}T00:00:00`, 'Africa/Cairo');
   }
 
   async checkIfBranchIdAndBatchIdExist(
@@ -36,9 +32,7 @@ export class InventoryService {
     });
 
     if (!branch || !branch.isActive) {
-      throw new NotFoundException(
-        'Branch not found or inactive',
-      );
+      throw new NotFoundException('Branch not found or inactive');
     }
 
     // 2. Check batch and its product
@@ -70,9 +64,7 @@ export class InventoryService {
     });
 
     if (!branchProduct) {
-      throw new BadRequestException(
-        'Product is not registered in this branch',
-      );
+      throw new BadRequestException('Product is not registered in this branch');
     }
   }
 
@@ -97,42 +89,37 @@ export class InventoryService {
     return checkInventory.quantity;
   }
 
-async stockIn(data: StockInDto) {
-  const maxAttempts = 3;
+  async stockIn(data: StockInDto) {
+    const maxAttempts = 3;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await this.prisma.$transaction(
-        async (tx) => {
-          return this.stockInWithTransaction(tx, data);
-        },
-        {
-          isolationLevel:
-            Prisma.TransactionIsolationLevel.Serializable,
-        },
-      );
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2034' &&
-        attempt < maxAttempts
-      ) {
-        continue;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            return this.stockInWithTransaction(tx, data);
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < maxAttempts
+        ) {
+          continue;
+        }
+
+        throw error;
       }
-
-      throw error;
     }
   }
-}
 
   async stockOut(data: StockOutDto) {
     const { branchId, batchId, quantity } = data;
 
-    await this.checkIfBranchIdAndBatchIdExist(
-      this.prisma,  
-      branchId,
-      batchId,
-    );
+    await this.checkIfBranchIdAndBatchIdExist(this.prisma, branchId, batchId);
 
     const maxAttempts = 3;
 
@@ -150,9 +137,7 @@ async stockIn(data: StockInDto) {
             });
 
             if (!existingInventory) {
-              throw new NotFoundException(
-                'Inventory record not found',
-              );
+              throw new NotFoundException('Inventory record not found');
             }
 
             const updateResult = await tx.inventory.updateMany({
@@ -171,20 +156,17 @@ async stockIn(data: StockInDto) {
             });
 
             if (updateResult.count === 0) {
-              throw new BadRequestException(
-                'Insufficient stock',
-              );
+              throw new BadRequestException('Insufficient stock');
             }
 
-            const updatedInventory =
-              await tx.inventory.findUniqueOrThrow({
-                where: {
-                  branchId_batchId: {
-                    branchId,
-                    batchId,
-                  },
+            const updatedInventory = await tx.inventory.findUniqueOrThrow({
+              where: {
+                branchId_batchId: {
+                  branchId,
+                  batchId,
                 },
-              });
+              },
+            });
 
             const movement = await tx.stockMovement.create({
               data: {
@@ -202,8 +184,7 @@ async stockIn(data: StockInDto) {
             };
           },
           {
-            isolationLevel:
-              Prisma.TransactionIsolationLevel.Serializable,
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
           },
         );
       } catch (error) {
@@ -236,9 +217,7 @@ async stockIn(data: StockInDto) {
     });
 
     if (!existingInventory) {
-      throw new NotFoundException(
-        'Inventory record not found',
-      );
+      throw new NotFoundException('Inventory record not found');
     }
 
     const updateResult = await tx.inventory.updateMany({
@@ -260,15 +239,14 @@ async stockIn(data: StockInDto) {
       throw new BadRequestException('Insufficient stock');
     }
 
-    const updatedInventory =
-      await tx.inventory.findUniqueOrThrow({
-        where: {
-          branchId_batchId: {
-            branchId,
-            batchId,
-          },
+    const updatedInventory = await tx.inventory.findUniqueOrThrow({
+      where: {
+        branchId_batchId: {
+          branchId,
+          batchId,
         },
-      });
+      },
+    });
 
     return {
       inventory: updatedInventory,
@@ -336,57 +314,48 @@ async stockIn(data: StockInDto) {
       try {
         return await this.prisma.$transaction(
           async (tx) => {
-            const deductFromInventory =
-              await this.deductQuantityFromInventory(
-                tx,
-                batchId,
-                sourceBranchId,
+            const deductFromInventory = await this.deductQuantityFromInventory(
+              tx,
+              batchId,
+              sourceBranchId,
+              quantity,
+            );
+
+            const destinationBefore = await tx.inventory.findUnique({
+              where: {
+                branchId_batchId: {
+                  branchId: destinationBranchId,
+                  batchId,
+                },
+              },
+            });
+
+            const addToInventory = await this.addQuantityToInventory(
+              tx,
+              batchId,
+              destinationBranchId,
+              quantity,
+            );
+
+            const movementDeductTransaction = await tx.stockMovement.create({
+              data: {
+                inventoryId: deductFromInventory.inventory.id,
+                type: StockMovementType.TRANSFER_OUT,
                 quantity,
-              );
+                quantityBefore: deductFromInventory.quantityBefore,
+                quantityAfter: deductFromInventory.quantityAfter,
+              },
+            });
 
-            const destinationBefore =
-              await tx.inventory.findUnique({
-                where: {
-                  branchId_batchId: {
-                    branchId: destinationBranchId,
-                    batchId,
-                  },
-                },
-              });
-
-            const addToInventory =
-              await this.addQuantityToInventory(
-                tx,
-                batchId,
-                destinationBranchId,
+            const movementAddTransaction = await tx.stockMovement.create({
+              data: {
+                inventoryId: addToInventory.id,
+                type: StockMovementType.TRANSFER_IN,
                 quantity,
-              );
-
-            const movementDeductTransaction =
-              await tx.stockMovement.create({
-                data: {
-                  inventoryId:
-                    deductFromInventory.inventory.id,
-                  type: StockMovementType.TRANSFER_OUT,
-                  quantity,
-                  quantityBefore:
-                    deductFromInventory.quantityBefore,
-                  quantityAfter:
-                    deductFromInventory.quantityAfter,
-                },
-              });
-
-            const movementAddTransaction =
-              await tx.stockMovement.create({
-                data: {
-                  inventoryId: addToInventory.id,
-                  type: StockMovementType.TRANSFER_IN,
-                  quantity,
-                  quantityBefore:
-                    destinationBefore?.quantity ?? 0,
-                  quantityAfter: addToInventory.quantity,
-                },
-              });
+                quantityBefore: destinationBefore?.quantity ?? 0,
+                quantityAfter: addToInventory.quantity,
+              },
+            });
 
             return {
               deductFromInventory,
@@ -396,8 +365,7 @@ async stockIn(data: StockInDto) {
             };
           },
           {
-            isolationLevel:
-              Prisma.TransactionIsolationLevel.Serializable,
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
           },
         );
       } catch (error) {
@@ -417,9 +385,7 @@ async stockIn(data: StockInDto) {
   async findMovements(filters: FilterStockMovementsDto) {
     if (filters.startDate && filters.endDate) {
       if (filters.startDate > filters.endDate) {
-        throw new BadRequestException(
-          'Start date cannot be after end date',
-        );
+        throw new BadRequestException('Start date cannot be after end date');
       }
     }
 
@@ -448,25 +414,17 @@ async stockIn(data: StockInDto) {
       where.createdAt = {};
 
       if (filters.startDate) {
-        where.createdAt.gte = this.egyptDateToUTC(
-          filters.startDate,
-        );
+        where.createdAt.gte = this.egyptDateToUTC(filters.startDate);
       }
 
       if (filters.endDate) {
-        const nextDay = new Date(
-          `${filters.endDate}T00:00:00Z`,
-        );
+        const nextDay = new Date(`${filters.endDate}T00:00:00Z`);
 
         nextDay.setUTCDate(nextDay.getUTCDate() + 1);
 
-        const nextDayString = nextDay
-          .toISOString()
-          .slice(0, 10);
+        const nextDayString = nextDay.toISOString().slice(0, 10);
 
-        where.createdAt.lt = this.egyptDateToUTC(
-          nextDayString,
-        );
+        where.createdAt.lt = this.egyptDateToUTC(nextDayString);
       }
     }
 
@@ -509,22 +467,17 @@ async stockIn(data: StockInDto) {
       },
     };
   }
- 
+
   async stockInWithTransaction(tx: Prisma.TransactionClient, data: StockInDto) {
     const { branchId, batchId, quantity } = data;
 
-    await this.checkIfBranchIdAndBatchIdExist(
+    await this.checkIfBranchIdAndBatchIdExist(tx, branchId, batchId);
+
+    const beforeQuantity = await this.checkExistingInventoryQuantity(
       tx,
       branchId,
       batchId,
     );
-
-    const beforeQuantity =
-      await this.checkExistingInventoryQuantity(
-        tx,
-        branchId,
-        batchId,
-      );
 
     const inventory = await tx.inventory.upsert({
       where: {
@@ -560,5 +513,69 @@ async stockIn(data: StockInDto) {
       movement,
     };
   }
- 
+
+  async stockOutWithTransaction(
+    tx: Prisma.TransactionClient,
+    data: StockOutDto,
+  ) {
+    const { branchId, batchId, quantity } = data;
+
+    await this.checkIfBranchIdAndBatchIdExist(tx, branchId, batchId);
+
+    const existingInventory = await tx.inventory.findUnique({
+      where: {
+        branchId_batchId: {
+          branchId,
+          batchId,
+        },
+      },
+    });
+
+    if (!existingInventory) {
+      throw new NotFoundException('Inventory record not found');
+    }
+
+    const updateResult = await tx.inventory.updateMany({
+      where: {
+        branchId,
+        batchId,
+        quantity: {
+          gte: quantity,
+        },
+      },
+      data: {
+        quantity: {
+          decrement: quantity,
+        },
+      },
+    });
+
+    if (updateResult.count === 0) {
+      throw new BadRequestException('Insufficient stock');
+    }
+
+    const updatedInventory = await tx.inventory.findUniqueOrThrow({
+      where: {
+        branchId_batchId: {
+          branchId,
+          batchId,
+        },
+      },
+    });
+
+    const movement = await tx.stockMovement.create({
+      data: {
+        inventoryId: updatedInventory.id,
+        type: StockMovementType.STOCK_OUT,
+        quantity,
+        quantityBefore: existingInventory.quantity,
+        quantityAfter: updatedInventory.quantity,
+      },
+    });
+
+    return {
+      updatedInventory,
+      movement,
+    };
+  }
 }

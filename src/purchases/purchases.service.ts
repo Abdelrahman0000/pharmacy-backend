@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ConflictException,
@@ -11,11 +10,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CreatePurchaseItemDto } from './dto/create-purchase-item.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
-import {
-  fromZonedTime,
-  toZonedTime,
-  formatInTimeZone,
-} from 'date-fns-tz';
+import { fromZonedTime, toZonedTime, formatInTimeZone } from 'date-fns-tz';
 import { GetPurchasesDto } from './dto/get-purchases.dto.js';
 import { UpdatePurchaseDto } from './dto/update-purchase.dto.js';
 import { InventoryService } from '../inventory/inventory.service.js';
@@ -381,10 +376,7 @@ export class PurchasesService {
         },
         skip,
         take: filters.limit,
-        orderBy: [
-          { createdAt: 'desc' },
-          { id: 'desc' },
-        ],
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
 
       this.prisma.purchase.count({
@@ -472,9 +464,7 @@ export class PurchasesService {
     }
 
     if (data.items !== undefined && data.items.length === 0) {
-      throw new BadRequestException(
-        'Purchase must contain at least one item',
-      );
+      throw new BadRequestException('Purchase must contain at least one item');
     }
 
     let attempts = 0;
@@ -489,9 +479,7 @@ export class PurchasesService {
             });
 
             if (!currentPurchase) {
-              throw new NotFoundException(
-                `Purchase with ID ${id} not found`,
-              );
+              throw new NotFoundException(`Purchase with ID ${id} not found`);
             }
 
             if (currentPurchase.status !== 'DRAFT') {
@@ -503,8 +491,7 @@ export class PurchasesService {
             const finalSupplierId =
               data.supplierId ?? currentPurchase.supplierId;
 
-            const finalBranchId =
-              data.branchId ?? currentPurchase.branchId;
+            const finalBranchId = data.branchId ?? currentPurchase.branchId;
 
             if (data.supplierId !== undefined) {
               await this.validateSupplier(tx, finalSupplierId);
@@ -537,11 +524,7 @@ export class PurchasesService {
 
               await this.validateBranch(tx, finalBranchId);
 
-              await this.validateProducts(
-                tx,
-                data.items,
-                finalBranchId,
-              );
+              await this.validateProducts(tx, data.items, finalBranchId);
 
               const countTotalPrice = data.items.reduce(
                 (total, item) =>
@@ -672,9 +655,7 @@ export class PurchasesService {
             });
 
             if (!purchase) {
-              throw new NotFoundException(
-                `Purchase with ID ${id} not found`,
-              );
+              throw new NotFoundException(`Purchase with ID ${id} not found`);
             }
 
             if (purchase.status !== 'DRAFT') {
@@ -695,19 +676,18 @@ export class PurchasesService {
               let batchId = item.batch?.id;
 
               if (batchId === undefined) {
-                const batch =
-                  await this.batchesService.createTransactionBatch(
-                    tx,
-                    {
-                      productId: item.product.id,
-                      batchNumber: item.batchNumber,
-                      expiryDate: formatInTimeZone(
-                        item.expiryDate,
-                        'Africa/Cairo',
-                        'yyyy-MM-dd',
-                      ),
-                    },
-                  );
+                const batch = await this.batchesService.createTransactionBatch(
+                  tx,
+                  {
+                    productId: item.product.id,
+                    batchNumber: item.batchNumber,
+                    expiryDate: formatInTimeZone(
+                      item.expiryDate,
+                      'Africa/Cairo',
+                      'yyyy-MM-dd',
+                    ),
+                  },
+                );
 
                 batchId = batch.id;
               }
@@ -717,14 +697,11 @@ export class PurchasesService {
                 data: { batchId },
               });
 
-              await this.inventoryService.stockInWithTransaction(
-                tx,
-                {
-                  branchId: purchase.branch.id,
-                  batchId,
-                  quantity: item.quantity,
-                },
-              );
+              await this.inventoryService.stockInWithTransaction(tx, {
+                branchId: purchase.branch.id,
+                batchId,
+                quantity: item.quantity,
+              });
 
               updatedItems.push(updatedItem);
             }
@@ -778,9 +755,7 @@ export class PurchasesService {
             });
 
             if (!purchase) {
-              throw new NotFoundException(
-                `Purchase with ID ${id} not found`,
-              );
+              throw new NotFoundException(`Purchase with ID ${id} not found`);
             }
 
             if (purchase.status !== 'DRAFT') {

@@ -206,9 +206,9 @@ model SalesItem {
   unitPrice Decimal  @db.Decimal(10, 2)
   batchId   Int
   createdAt DateTime @default(now())
-  batch     Batch    @relation(fields: [batchId], references: [id])
   product   Product  @relation(fields: [productId], references: [id])
   sales     Sales    @relation(fields: [salesId], references: [id])
+  batch     Batch    @relation(fields: [batchId], references: [id])
 
   @@index([salesId])
   @@index([productId])
