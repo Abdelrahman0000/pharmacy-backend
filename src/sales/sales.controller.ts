@@ -11,6 +11,7 @@ import { SalesService } from './sales.service.js';
 import { CreateSaleDto } from './dto/create-sale.dto.js';
 import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
 import { GetSaleDto } from './dto/get-sale.dto.js';
+import { GetSaleReturnDto } from './dto/get-sale-reaturn.dto.js';
 
 @Controller('sales')
 export class SalesController {
@@ -22,6 +23,11 @@ export class SalesController {
   @Get()
   async findSaleByFilter(@Query() data: GetSaleDto) {
     return this.salesService.findAllSales(data);
+  }
+
+  @Get('returns')
+  async findSaleReturnByFilter(@Query() data: GetSaleReturnDto) {
+    return this.salesService.findAllSalesReturn(data);
   }
   @Get(':id')
   async findSaleById(@Param('id', ParseIntPipe) id: number) {

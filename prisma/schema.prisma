@@ -91,6 +91,7 @@ enum StockMovementType {
   STOCK_IN
   STOCK_OUT
   STOCK_RETURN
+  SALE_CANCEL
   TRANSFER_IN
   TRANSFER_OUT
 }

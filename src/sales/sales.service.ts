@@ -15,6 +15,7 @@ import { CreateSaleItemDto } from './dto/create-sale-item.dto.js';
 import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
 import { CreateSaleReturnItemDto } from './dto/create-sale-return-item.dto.js';
 import { GetSaleDto } from './dto/get-sale.dto.js';
+import { GetSaleReturnDto } from './dto/get-sale-reaturn.dto.js';
 
 @Injectable()
 export class SalesService {
@@ -800,5 +801,92 @@ export class SalesService {
     }
 
     return saleReturn;
+  }
+  async findAllSalesReturn(data: GetSaleReturnDto) {
+    const where: Prisma.SalesReturnWhereInput = {};
+
+    if (data.customerId !== undefined || data.branchId !== undefined) {
+      where.sales = {
+        ...(data.customerId !== undefined && {
+          customerId: data.customerId,
+        }),
+        ...(data.branchId !== undefined && {
+          branchId: data.branchId,
+        }),
+      };
+    }
+    if (data.salesId !== undefined) {
+      where.salesId = data.salesId;
+    }
+    if (data.returnNumber) {
+      where.returnNumber = data.returnNumber;
+    }
+
+    if (data.startDate) {
+      where.createdAt = {
+        gte: new Date(data.startDate),
+      };
+    }
+    const skip = (data.page - 1) * data.limit;
+    const [saleReturn, total] = await this.prisma.$transaction([
+      this.prisma.salesReturn.findMany({
+        where,
+        include: {
+          sales: {
+            include: {
+              customer: {
+                select: {
+                  id: true,
+                  name: true,
+                  phone: true,
+                },
+              },
+              branch: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+          },
+          items: {
+            include: {
+              salesItem: {
+                include: {
+                  product: {
+                    select: {
+                      id: true,
+                      name: true,
+                    },
+                  },
+                  batch: {
+                    select: {
+                      id: true,
+                      batchNumber: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        skip,
+        take: data.limit,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.salesReturn.count({
+        where,
+      }),
+    ]);
+    return {
+      data: saleReturn,
+
+      meta: {
+        total,
+        page: data.page,
+        limit: data.limit,
+        totalPages: Math.ceil(total / data.limit),
+      },
+    };
   }
 }
