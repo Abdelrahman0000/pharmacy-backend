@@ -12,6 +12,8 @@ import { InventoryService } from '../inventory/inventory.service.js';
 
 import { CreateSaleDto } from './dto/create-sale.dto.js';
 import { CreateSaleItemDto } from './dto/create-sale-item.dto.js';
+import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
+import { CreateSaleReturnItemDto } from './dto/create-sale-return-item.dto.js';
 
 @Injectable()
 export class SalesService {
@@ -381,6 +383,271 @@ export class SalesService {
 
     throw new ServiceUnavailableException(
       'Sales transaction failed after maximum retry attempts',
+    );
+  }
+
+  private async findSaleById(id: number, tx: Prisma.TransactionClient) {
+    const sale = await tx.sales.findUnique({
+      where: { id },
+      include: {
+        items: {
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+            batch: {
+              select: {
+                id: true,
+                batchNumber: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!sale) {
+      throw new NotFoundException(`Sale ${id} not found`);
+    }
+
+    return sale;
+  }
+
+  private async ExistingReturnItemsInSales(
+    tx: Prisma.TransactionClient,
+    salesId: number,
+    data: CreateSaleReturnItemDto,
+  ) {
+    if (
+      !data ||
+      !Number.isInteger(data.salesItemId) ||
+      data.salesItemId <= 0 ||
+      !Number.isInteger(data.quantity) ||
+      data.quantity <= 0
+    ) {
+      throw new BadRequestException('Enter valid item data');
+    }
+
+    const saleItem = await tx.salesItem.findFirst({
+      where: {
+        id: data.salesItemId,
+        salesId,
+      },
+      include: {
+        product: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        batch: {
+          select: {
+            id: true,
+            batchNumber: true,
+          },
+        },
+      },
+    });
+
+    if (!saleItem) {
+      throw new BadRequestException(
+        `Sales item with ID ${data.salesItemId} does not belong to sale ${salesId}`,
+      );
+    }
+
+    const returned = await tx.salesReturnItem.aggregate({
+      where: {
+        salesItemId: data.salesItemId,
+      },
+      _sum: {
+        quantity: true,
+      },
+    });
+
+    const returnedQuantity = returned._sum.quantity ?? 0;
+    const remaining = saleItem.quantity - returnedQuantity;
+
+    if (data.quantity > remaining) {
+      throw new BadRequestException({
+        message: `Cannot return ${data.quantity} units of ${saleItem.product.name}`,
+        productId: saleItem.product.id,
+        productName: saleItem.product.name,
+        soldQuantity: saleItem.quantity,
+        returnedQuantity,
+        remainingQuantity: remaining,
+        requestedQuantity: data.quantity,
+      });
+    }
+
+    return saleItem;
+  }
+
+  async createSalesReturn(data: CreateSaleReturnDto) {
+    if (!data.items || data.items.length === 0) {
+      throw new BadRequestException(
+        'Sales return must contain at least one item',
+      );
+    }
+
+    const salesItemIds = data.items.map((item) => item.salesItemId);
+
+    if (new Set(salesItemIds).size !== salesItemIds.length) {
+      throw new BadRequestException(
+        'Duplicate sales items are not allowed in the same return',
+      );
+    }
+
+    let attempts = 0;
+    const maxAttempts = 3;
+
+    while (attempts < maxAttempts) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const sale = await this.findSaleById(data.salesId, tx);
+
+            if (sale.status !== 'COMPLETED') {
+              throw new BadRequestException(
+                'Cannot return items of a cancelled sale',
+              );
+            }
+
+            const saleReturn = await tx.salesReturn.create({
+              data: {
+                salesId: sale.id,
+                returnNumber: data.returnNumber,
+              },
+            });
+
+            let totalAmount = new Prisma.Decimal(0);
+
+            for (const item of data.items) {
+              const saleItem = await this.ExistingReturnItemsInSales(
+                tx,
+                data.salesId,
+                item,
+              );
+
+              await tx.salesReturnItem.create({
+                data: {
+                  salesReturnId: saleReturn.id,
+                  salesItemId: saleItem.id,
+                  quantity: item.quantity,
+                  unitPrice: saleItem.unitPrice,
+                },
+              });
+
+              totalAmount = totalAmount.plus(
+                saleItem.unitPrice.mul(item.quantity),
+              );
+
+              const inventory = await tx.inventory.findUnique({
+                where: {
+                  branchId_batchId: {
+                    branchId: sale.branchId,
+                    batchId: saleItem.batchId,
+                  },
+                },
+              });
+
+              if (!inventory) {
+                throw new NotFoundException(
+                  `Inventory not found for batch ${saleItem.batchId}`,
+                );
+              }
+
+              const quantityAfter = inventory.quantity + item.quantity;
+
+              await tx.inventory.update({
+                where: {
+                  id: inventory.id,
+                },
+                data: {
+                  quantity: quantityAfter,
+                },
+              });
+
+              await tx.stockMovement.create({
+                data: {
+                  inventoryId: inventory.id,
+                  type: 'STOCK_RETURN',
+                  quantity: item.quantity,
+                  quantityBefore: inventory.quantity,
+                  quantityAfter,
+                },
+              });
+            }
+
+            return tx.salesReturn.update({
+              where: {
+                id: saleReturn.id,
+              },
+              data: {
+                totalAmount,
+              },
+              include: {
+                items: {
+                  include: {
+                    salesItem: {
+                      include: {
+                        product: {
+                          select: {
+                            id: true,
+                            name: true,
+                          },
+                        },
+                        batch: {
+                          select: {
+                            id: true,
+                            batchNumber: true,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            });
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          const target = error.meta?.target;
+
+          if (Array.isArray(target) && target.includes('returnNumber')) {
+            throw new ConflictException(
+              `Return number "${data.returnNumber}" already exists`,
+            );
+          }
+
+          throw new ConflictException(
+            'A record with the same unique value already exists',
+          );
+        }
+
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034'
+        ) {
+          attempts++;
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ServiceUnavailableException(
+      'Sales return transaction failed after maximum retry attempts',
     );
   }
 }
