@@ -749,4 +749,56 @@ export class SalesService {
       },
     };
   }
+  async findSaleReturnById(id: number, tx?: Prisma.TransactionClient) {
+    const client = tx ?? this.prisma;
+
+    const saleReturn = await client.salesReturn.findUnique({
+      where: { id },
+      include: {
+        sales: {
+          include: {
+            customer: {
+              select: {
+                id: true,
+                name: true,
+                phone: true,
+              },
+            },
+            branch: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+        items: {
+          include: {
+            salesItem: {
+              include: {
+                product: {
+                  select: {
+                    id: true,
+                    name: true,
+                  },
+                },
+                batch: {
+                  select: {
+                    id: true,
+                    batchNumber: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!saleReturn) {
+      throw new NotFoundException(`Sales return ${id} not found`);
+    }
+
+    return saleReturn;
+  }
 }

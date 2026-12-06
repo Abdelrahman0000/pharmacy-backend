@@ -28,6 +28,10 @@ export class SalesController {
     return this.salesService.findSaleById(id);
   }
 
+  @Get('returns/:id')
+  async findSaleReturnById(@Param('id', ParseIntPipe) id: number) {
+    return this.salesService.findSaleReturnById(id);
+  }
   @Post('returns')
   async createSaleReturn(@Body() data: CreateSaleReturnDto) {
     return this.salesService.createSalesReturn(data);
