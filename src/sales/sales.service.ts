@@ -14,6 +14,7 @@ import { CreateSaleDto } from './dto/create-sale.dto.js';
 import { CreateSaleItemDto } from './dto/create-sale-item.dto.js';
 import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
 import { CreateSaleReturnItemDto } from './dto/create-sale-return-item.dto.js';
+import { GetSaleDto } from './dto/get-sale.dto.js';
 
 @Injectable()
 export class SalesService {
@@ -664,5 +665,88 @@ export class SalesService {
     throw new ServiceUnavailableException(
       'Sales return transaction failed after maximum retry attempts',
     );
+  }
+  async findAllSales(data: GetSaleDto) {
+    const where: Prisma.SalesWhereInput = {};
+
+    if (data.customerId !== undefined) {
+      where.customerId = data.customerId;
+    }
+
+    if (data.branchId !== undefined) {
+      where.branchId = data.branchId;
+    }
+
+    if (data.invoiceNumber) {
+      where.invoiceNumber = data.invoiceNumber;
+    }
+
+    if (data.status) {
+      where.status = data.status;
+    }
+
+    if (data.startDate) {
+      where.createdAt = {
+        gte: new Date(data.startDate),
+      };
+    }
+
+    const skip = (data.page - 1) * data.limit;
+
+    const [sales, total] = await this.prisma.$transaction([
+      this.prisma.sales.findMany({
+        where,
+        select: {
+          id: true,
+          customerId: true,
+          branchId: true,
+          invoiceNumber: true,
+          status: true,
+          totalAmount: true,
+          subTotal: true,
+          createdAt: true,
+          updatedAt: true,
+          customer: {
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+            },
+          },
+          branch: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          items: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+          },
+        },
+        skip,
+        take: data.limit,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.prisma.sales.count({
+        where,
+      }),
+    ]);
+
+    return {
+      data: sales,
+      meta: {
+        total,
+        page: data.page,
+        limit: data.limit,
+        totalPages: Math.ceil(total / data.limit),
+      },
+    };
   }
 }

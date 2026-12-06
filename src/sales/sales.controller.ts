@@ -5,10 +5,12 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import { SalesService } from './sales.service.js';
 import { CreateSaleDto } from './dto/create-sale.dto.js';
 import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
+import { GetSaleDto } from './dto/get-sale.dto.js';
 
 @Controller('sales')
 export class SalesController {
@@ -16,6 +18,10 @@ export class SalesController {
   @Post()
   async createSale(@Body() data: CreateSaleDto) {
     return this.salesService.createSales(data);
+  }
+  @Get()
+  async findSaleByFilter(@Query() data: GetSaleDto) {
+    return this.salesService.findAllSales(data);
   }
   @Get(':id')
   async findSaleById(@Param('id', ParseIntPipe) id: number) {
