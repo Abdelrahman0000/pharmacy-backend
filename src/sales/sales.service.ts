@@ -386,10 +386,25 @@ export class SalesService {
     );
   }
 
-  private async findSaleById(id: number, tx: Prisma.TransactionClient) {
-    const sale = await tx.sales.findUnique({
+  async findSaleById(id: number, tx?: Prisma.TransactionClient) {
+    const client = tx ?? this.prisma;
+
+    const sale = await client.sales.findUnique({
       where: { id },
       include: {
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+          },
+        },
+        branch: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
         items: {
           include: {
             product: {

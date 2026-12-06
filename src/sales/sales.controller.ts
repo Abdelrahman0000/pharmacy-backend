@@ -1,4 +1,11 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Post,
+} from '@nestjs/common';
 import { SalesService } from './sales.service.js';
 import { CreateSaleDto } from './dto/create-sale.dto.js';
 import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
@@ -9,6 +16,10 @@ export class SalesController {
   @Post()
   async createSale(@Body() data: CreateSaleDto) {
     return this.salesService.createSales(data);
+  }
+  @Get(':id')
+  async findSaleById(@Param('id', ParseIntPipe) id: number) {
+    return this.salesService.findSaleById(id);
   }
 
   @Post('returns')
