@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -26,15 +27,16 @@ model Product {
 }
 
 model Branch {
-  id        Int             @id @default(autoincrement())
-  name      String
-  address   String
-  createdAt DateTime        @default(now())
-  isActive  Boolean         @default(true)
-  products  BranchProduct[]
-  inventory Inventory[]
-  purchases Purchase[]
-  sales     Sales[]
+  id           Int             @id @default(autoincrement())
+  name         String
+  address      String
+  createdAt    DateTime        @default(now())
+  isActive     Boolean         @default(true)
+  products     BranchProduct[]
+  inventory    Inventory[]
+  purchases    Purchase[]
+  sales        Sales[]
+  userBranches UserBranch[]
 }
 
 model BranchProduct {
@@ -144,50 +146,150 @@ enum PurchaseStatus {
   APPROVED
 }
 
-model Customer {
+model User {
   id                      Int                      @id @default(autoincrement())
   name                    String
   email                   String                   @unique
   password                String
   phone                   String                   @unique
-  address                 String
+  address                 String?
   isActive                Boolean                  @default(true)
   isEmailVerified         Boolean                  @default(false)
   isPhoneVerified         Boolean                  @default(false)
   createdAt               DateTime                 @default(now())
   updatedAt               DateTime                 @updatedAt
+  roleId                  Int
+  role                    Role                     @relation(fields: [roleId], references: [id])
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
-  sales                   Sales[]
+  buyerSales              Sales[]                  @relation("SalesBuyer")
+  createdSales            Sales[]                  @relation("SalesCreatedBy")
+  jobTitles               UserJobTitle[]
+  branches                UserBranch[]
+  roleHistory             UserRoleHistory[]        @relation("RoleHistoryUser")
+  roleChangesMade         UserRoleHistory[]        @relation("RoleHistoryChangedBy")
+
+  @@index([roleId])
+  @@map("Customer")
+}
+
+model Role {
+  id                Int                 @id @default(autoincrement())
+  name              String              @unique
+  description       String?
+  isActive          Boolean             @default(true)
+  createdAt         DateTime            @default(now())
+  users             User[]
+  permissions       RolePermission[]
+  oldRoleHistories  UserRoleHistory[]   @relation("OldRole")
+  newRoleHistories  UserRoleHistory[]   @relation("NewRole")
+}
+
+model Permission {
+  id          Int              @id @default(autoincrement())
+  code        String           @unique
+  name        String
+  description String?
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       Int
+  permissionId Int
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+model JobTitle {
+  id          Int             @id @default(autoincrement())
+  name        String          @unique
+  description String?
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  users       UserJobTitle[]
+}
+
+model UserJobTitle {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  jobTitleId Int
+  startedAt  DateTime  @default(now())
+  endedAt    DateTime?
+  isPrimary  Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id])
+  jobTitle   JobTitle  @relation(fields: [jobTitleId], references: [id])
+
+  @@index([userId])
+  @@index([jobTitleId])
+}
+
+model UserBranch {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  branchId  Int
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id])
+  branch    Branch    @relation(fields: [branchId], references: [id])
+
+  @@index([userId])
+  @@index([branchId])
+}
+
+model UserRoleHistory {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  oldRoleId   Int
+  newRoleId   Int
+  changedById Int?
+  changedAt   DateTime @default(now())
+
+  user      User  @relation("RoleHistoryUser", fields: [userId], references: [id])
+  oldRole   Role  @relation("OldRole", fields: [oldRoleId], references: [id])
+  newRole   Role  @relation("NewRole", fields: [newRoleId], references: [id])
+  changedBy User? @relation("RoleHistoryChangedBy", fields: [changedById], references: [id])
+
+  @@index([userId])
+  @@index([oldRoleId])
+  @@index([newRoleId])
+  @@index([changedById])
 }
 
 model EmailVerificationToken {
-  id         Int      @id @default(autoincrement())
-  customerId Int
-  token      String   @unique
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("customerId")
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([customerId])
+  @@index([userId])
 }
 
 model PasswordResetToken {
-  id         Int      @id @default(autoincrement())
-  customerId Int
-  token      String   @unique
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("customerId")
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([customerId])
+  @@index([userId])
 }
 
 model Sales {
   id            Int           @id @default(autoincrement())
-  customerId    Int?
+  userId        Int?          @map("customerId")
+  createdById   Int?
   branchId      Int
   invoiceNumber String        @unique
   status        SalesStatus   @default(COMPLETED)
@@ -196,9 +298,13 @@ model Sales {
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
   items         SalesItem[]
-  branch        Branch        @relation(fields: [branchId], references: [id])
-  customer      Customer?     @relation(fields: [customerId], references: [id])
   returns       SalesReturn[]
+  branch        Branch        @relation(fields: [branchId], references: [id])
+  buyer         User?         @relation("SalesBuyer", fields: [userId], references: [id])
+  createdBy     User?         @relation("SalesCreatedBy", fields: [createdById], references: [id])
+
+  @@index([userId])
+  @@index([createdById])
 }
 
 model SalesItem {
