@@ -6,7 +6,7 @@ import {
   MaxLength,
 } from 'class-validator';
 
-export class RegisterCustomerDto {
+export class RegisterDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)

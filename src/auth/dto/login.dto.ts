@@ -6,7 +6,7 @@ import {
   MaxLength,
 } from 'class-validator';
 
-export class LoginCustomerDto {
+export class LoginDto {
   @IsEmail()
   @IsNotEmpty()
   email: string;

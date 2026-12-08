@@ -4,45 +4,47 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { RegisterCustomerDto } from './dto/register-customer.dto.js';
+import { RegisterDto } from './dto/register.dto.js';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'crypto';
 import { EmailService } from '../email/email.service.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
-import { LoginCustomerDto } from './dto/login-customer.dto.js';
+import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
 import { PasswordService } from '../password/Password.service.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 
 @Injectable()
-export class CustomersService {
+export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly passwordService: PasswordService,
   ) {}
 
-  async registerCustomer(data: RegisterCustomerDto) {
-    const findCustomerByEmail = await this.prisma.customer.findUnique({
+  async register(data: RegisterDto) {
+    const existingUserByEmail = await this.prisma.user.findUnique({
       where: { email: data.email },
     });
 
-    if (findCustomerByEmail) {
-      throw new ConflictException('Customer with this email already exists');
+    if (existingUserByEmail) {
+      throw new ConflictException('User with this email already exists');
     }
-    const findCustomerByPhone = await this.prisma.customer.findUnique({
+    const existingUserByPhone = await this.prisma.user.findUnique({
       where: { phone: data.phone },
     });
-    if (findCustomerByPhone) {
-      throw new ConflictException(
-        'Customer with this phone number already exists',
-      );
+    if (existingUserByPhone) {
+      throw new ConflictException('User with this phone number already exists');
     }
     const hashedPassword = await argon2.hash(data.password);
 
     const result = await this.prisma.$transaction(async (tx) => {
-      const createNewCustomer = await tx.customer.create({
-        data: { ...data, password: hashedPassword },
+      const createNewUser = await tx.user.create({
+        data: {
+          ...data,
+          password: hashedPassword,
+          role: { connect: { name: 'CUSTOMER' } },
+        },
         select: {
           id: true,
           name: true,
@@ -57,22 +59,22 @@ export class CustomersService {
 
       await tx.emailVerificationToken.create({
         data: {
-          customerId: createNewCustomer.id,
+          userId: createNewUser.id,
           token: hashedToken,
           expiresAt: new Date(Date.now() + 30 * 60 * 1000),
         },
       });
 
       return {
-        customer: createNewCustomer,
+        user: createNewUser,
         verificationToken: token,
       };
     });
     await this.emailService.sendVerificationEmail(
-      result.customer.email,
+      result.user.email,
       result.verificationToken,
     );
-    return result.customer;
+    return result.user;
   }
   async verifyEmail(token: VerifyEmailDto) {
     const hashedToken = createHash('sha256').update(token.token).digest('hex');
@@ -86,8 +88,8 @@ export class CustomersService {
       throw new BadRequestException('Token has expired');
     }
     await this.prisma.$transaction(async (tx) => {
-      await tx.customer.update({
-        where: { id: existingToken.customerId },
+      await tx.user.update({
+        where: { id: existingToken.userId },
         data: { isEmailVerified: true },
       });
       await tx.emailVerificationToken.delete({
@@ -96,40 +98,37 @@ export class CustomersService {
       return { message: 'Email verified successfully' };
     });
   }
-  async loginCustomer(data: LoginCustomerDto) {
+  async login(data: LoginDto) {
     if (!data.email || !data.password) {
       throw new BadRequestException('Email and password are required');
     }
 
-    const customer = await this.prisma.customer.findUnique({
+    const user = await this.prisma.user.findUnique({
       where: { email: data.email },
     });
 
-    if (!customer) {
+    if (!user) {
       throw new BadRequestException('Invalid email or password');
     }
 
-    const isPasswordValid = await argon2.verify(
-      customer.password,
-      data.password,
-    );
+    const isPasswordValid = await argon2.verify(user.password, data.password);
     if (!isPasswordValid) {
       throw new BadRequestException('Invalid email or password');
     }
-    if (!customer.isEmailVerified) {
+    if (!user.isEmailVerified) {
       throw new BadRequestException('Email is not verified');
     }
-    if (customer.isActive === false) {
+    if (user.isActive === false) {
       throw new BadRequestException('Account is deactivated');
     }
-    const { password, ...customerWithoutPassword } = customer;
-    return customerWithoutPassword;
+    const { password, ...userWithoutPassword } = user;
+    return userWithoutPassword;
   }
   async forgotPassword(data: ForgotPasswordEmailDto) {
-    const customer = await this.prisma.customer.findUnique({
+    const user = await this.prisma.user.findUnique({
       where: { email: data.email },
     });
-    if (!customer) {
+    if (!user) {
       return { message: 'If the email exists, a reset link will be sent' };
     }
 
@@ -137,17 +136,17 @@ export class CustomersService {
     const hashedToken = createHash('sha256').update(token).digest('hex');
     await this.prisma.$transaction(async (tx) => {
       await tx.passwordResetToken.deleteMany({
-        where: { customerId: customer.id },
+        where: { userId: user.id },
       });
       await tx.passwordResetToken.create({
         data: {
-          customerId: customer.id,
+          userId: user.id,
           token: hashedToken,
           expiresAt: new Date(Date.now() + 30 * 60 * 1000),
         },
       });
     });
-    await this.passwordService.sendPasswordResetEmail(customer.email, token);
+    await this.passwordService.sendPasswordResetEmail(user.email, token);
     return { message: 'If the email exists, a reset link will be sent' };
   }
 
@@ -176,8 +175,8 @@ export class CustomersService {
         throw new BadRequestException('Invalid or expired token');
       }
 
-      const customer = await tx.customer.update({
-        where: { id: existingToken.customerId },
+      const user = await tx.user.update({
+        where: { id: existingToken.userId },
         data: { password: hashedPassword },
         select: {
           id: true,
@@ -192,41 +191,8 @@ export class CustomersService {
 
       return {
         message: 'Password reset successfully',
-        customer,
+        user,
       };
     });
-  }
-  async findAllUser() {
-    return this.prisma.customer.findMany({
-      select: {
-        id: true,
-        name: true,
-        address: true,
-        email: true,
-        phone: true,
-        isActive: true,
-        isPhoneVerified: true,
-      },
-    });
-  }
-  async findCustomerById(id: number) {
-    const customer = await this.prisma.customer.findUnique({
-      where: { id: id },
-      select: {
-        id: true,
-        name: true,
-        address: true,
-        email: true,
-        phone: true,
-        isActive: true,
-        isPhoneVerified: true,
-      },
-    });
-    if (!customer) {
-      throw new BadRequestException(
-        `there is no customer with this id : ${id}`,
-      );
-    }
-    return customer;
   }
 }
