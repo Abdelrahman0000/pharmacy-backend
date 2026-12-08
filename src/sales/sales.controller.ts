@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -41,5 +42,9 @@ export class SalesController {
   @Post('returns')
   async createSaleReturn(@Body() data: CreateSaleReturnDto) {
     return this.salesService.createSalesReturn(data);
+  }
+  @Patch(':id/cancel')
+  async cancelSale(@Param('id', ParseIntPipe) id: number) {
+    return this.salesService.cancelSale(id);
   }
 }

@@ -889,4 +889,115 @@ export class SalesService {
       },
     };
   }
+
+  async cancelSale(id: number) {
+    const maxAttempts = 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const sale = await tx.sales.findUnique({
+              where: { id },
+              include: {
+                items: {
+                  include: {
+                    returnItems: {
+                      select: {
+                        quantity: true,
+                      },
+                    },
+                  },
+                },
+              },
+            });
+
+            if (!sale) {
+              throw new NotFoundException(`Sale ${id} not found`);
+            }
+
+            if (sale.status !== 'COMPLETED') {
+              throw new BadRequestException(`Sale ${id} is already cancelled`);
+            }
+
+            for (const item of sale.items) {
+              const returnedQuantity = item.returnItems.reduce(
+                (total, returnItem) => total + returnItem.quantity,
+                0,
+              );
+
+              const remainingQuantity = item.quantity - returnedQuantity;
+
+              if (remainingQuantity <= 0) {
+                continue;
+              }
+
+              const inventory = await tx.inventory.findUnique({
+                where: {
+                  branchId_batchId: {
+                    branchId: sale.branchId,
+                    batchId: item.batchId,
+                  },
+                },
+              });
+
+              if (!inventory) {
+                throw new ConflictException(
+                  `Inventory not found for batch ${item.batchId} in branch ${sale.branchId}`,
+                );
+              }
+
+              const updatedInventory = await tx.inventory.update({
+                where: {
+                  id: inventory.id,
+                },
+                data: {
+                  quantity: {
+                    increment: remainingQuantity,
+                  },
+                },
+              });
+
+              await tx.stockMovement.create({
+                data: {
+                  inventoryId: inventory.id,
+                  type: 'SALE_CANCEL',
+                  quantity: remainingQuantity,
+                  quantityBefore: inventory.quantity,
+                  quantityAfter: updatedInventory.quantity,
+                },
+              });
+            }
+
+            await tx.sales.update({
+              where: { id },
+              data: {
+                status: 'CANCELLED',
+              },
+            });
+
+            return this.findSaleById(id, tx);
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034'
+        ) {
+          if (attempt === maxAttempts) {
+            throw new ServiceUnavailableException(
+              'Sale cancellation failed due to concurrent operations. Please try again.',
+            );
+          }
+
+          continue;
+        }
+
+        throw error;
+      }
+    }
+  }
 }
