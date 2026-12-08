@@ -21,7 +21,7 @@ export class GetSaleReturnDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  customerId?: number;
+  userId?: number;
 
   @IsOptional()
   @Type(() => Number)

@@ -24,24 +24,24 @@ export class SalesService {
     private readonly inventoryService: InventoryService,
   ) {}
 
-  private async validateCustomer(
+  private async validateUser(
     tx: Prisma.TransactionClient,
-    customerId: number,
+    userId: number,
   ) {
-    const customer = await tx.customer.findUnique({
-      where: { id: customerId },
+    const user = await tx.user.findUnique({
+      where: { id: userId },
       select: {
         id: true,
         isActive: true,
       },
     });
 
-    if (!customer) {
-      throw new NotFoundException('Customer not found');
+    if (!user) {
+      throw new NotFoundException('User not found');
     }
 
-    if (!customer.isActive) {
-      throw new BadRequestException('Customer is inactive');
+    if (!user.isActive) {
+      throw new BadRequestException('User is inactive');
     }
   }
 
@@ -248,8 +248,8 @@ export class SalesService {
       try {
         return await this.prisma.$transaction(
           async (tx) => {
-            if (data.customerId != null) {
-              await this.validateCustomer(tx, data.customerId);
+            if (data.userId != null) {
+              await this.validateUser(tx, data.userId);
             }
 
             await this.validateBranch(tx, data.branchId);
@@ -295,7 +295,7 @@ export class SalesService {
 
             const sale = await tx.sales.create({
               data: {
-                customerId: data.customerId,
+                userId: data.userId,
                 branchId: data.branchId,
                 invoiceNumber: data.invoiceNumber,
                 subTotal,
@@ -394,7 +394,7 @@ export class SalesService {
     const sale = await client.sales.findUnique({
       where: { id },
       include: {
-        customer: {
+        buyer: {
           select: {
             id: true,
             name: true,
@@ -670,8 +670,8 @@ export class SalesService {
   async findAllSales(data: GetSaleDto) {
     const where: Prisma.SalesWhereInput = {};
 
-    if (data.customerId !== undefined) {
-      where.customerId = data.customerId;
+    if (data.userId !== undefined) {
+      where.userId = data.userId;
     }
 
     if (data.branchId !== undefined) {
@@ -699,7 +699,7 @@ export class SalesService {
         where,
         select: {
           id: true,
-          customerId: true,
+          userId: true,
           branchId: true,
           invoiceNumber: true,
           status: true,
@@ -707,7 +707,7 @@ export class SalesService {
           subTotal: true,
           createdAt: true,
           updatedAt: true,
-          customer: {
+          buyer: {
             select: {
               id: true,
               name: true,
@@ -758,7 +758,7 @@ export class SalesService {
       include: {
         sales: {
           include: {
-            customer: {
+            buyer: {
               select: {
                 id: true,
                 name: true,
@@ -805,10 +805,10 @@ export class SalesService {
   async findAllSalesReturn(data: GetSaleReturnDto) {
     const where: Prisma.SalesReturnWhereInput = {};
 
-    if (data.customerId !== undefined || data.branchId !== undefined) {
+    if (data.userId !== undefined || data.branchId !== undefined) {
       where.sales = {
-        ...(data.customerId !== undefined && {
-          customerId: data.customerId,
+        ...(data.userId !== undefined && {
+          userId: data.userId,
         }),
         ...(data.branchId !== undefined && {
           branchId: data.branchId,
@@ -834,7 +834,7 @@ export class SalesService {
         include: {
           sales: {
             include: {
-              customer: {
+              buyer: {
                 select: {
                   id: true,
                   name: true,

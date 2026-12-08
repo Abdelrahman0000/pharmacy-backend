@@ -16,8 +16,8 @@ import { CreateSaleItemDto } from './create-sale-item.dto.js';
 export class CreateSaleDto {
   @IsOptional()
   @IsInt()
-  @Min(1, { message: 'Customer ID must be a positive integer' })
-  customerId?: number;
+  @Min(1, { message: 'User ID must be a positive integer' })
+  userId?: number;
 
   @IsNotEmpty()
   @IsInt()
