@@ -1,7 +1,7 @@
-
 import {
-    BadRequestException,
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -16,15 +16,66 @@ export class BranchProductsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async findAll() {
-    return (await this.prisma.branchProduct.findMany({
+    return this.prisma.branchProduct.findMany({
+      where: {
+        branch: {
+          is: { isActive: true },
+        },
+        product: {
+          is: { isActive: true },
+        },
+      },
       include: {
         branch: true,
         product: true,
       },
-    }));
+    });
+  }
+
+  async findAllForManagement(roleId: number, branchIds: number[]) {
+    const where =
+      roleId === 5
+        ? {}
+        : {
+            branchId: {
+              in: branchIds,
+            },
+          };
+
+    return this.prisma.branchProduct.findMany({
+      where,
+      include: {
+        branch: true,
+        product: true,
+      },
+    });
   }
 
   async findOne(id: number) {
+    const branchProduct = await this.prisma.branchProduct.findFirst({
+      where: {
+        id,
+        branch: {
+          is: { isActive: true },
+        },
+        product: {
+          is: { isActive: true },
+        },
+      },
+      include: {
+        branch: true,
+        product: true,
+      },
+    });
+
+    if (!branchProduct) {
+      throw new NotFoundException(`Branch Product with ID ${id} not found`);
+    }
+
+    return branchProduct;
+  }
+
+  private async findOneIncludingInactive(id: number) {
     const branchProduct = await this.prisma.branchProduct.findUnique({
       where: { id },
       include: {
@@ -34,15 +85,35 @@ export class BranchProductsService {
     });
 
     if (!branchProduct) {
-      throw new NotFoundException(
-        `Branch Product with ID ${id} not found`,
-      );
+      throw new NotFoundException(`Branch Product with ID ${id} not found`);
     }
 
     return branchProduct;
   }
 
-  async create(createBranchProductDto: CreateBranchProductDto) {
+  private checkBranchAccess(
+    branchId: number,
+    roleId: number,
+    branchIds: number[],
+  ) {
+    if (roleId === 5) {
+      return;
+    }
+
+    if (!branchIds.includes(branchId)) {
+      throw new ForbiddenException(
+        'You do not have access to manage products in this branch',
+      );
+    }
+  }
+
+  async create(
+    createBranchProductDto: CreateBranchProductDto,
+    roleId: number,
+    branchIds: number[],
+  ) {
+    this.checkBranchAccess(createBranchProductDto.branchId, roleId, branchIds);
+
     const branch = await this.prisma.branch.findFirst({
       where: {
         id: createBranchProductDto.branchId,
@@ -86,29 +157,36 @@ export class BranchProductsService {
       throw error;
     }
   }
-  
-async update(
-  id: number,
-  updateBranchProductDto: UpdateBranchProductDto,
-) {
-  await this.findOne(id);
 
-  if (Object.keys(updateBranchProductDto).length === 0) {
-    throw new BadRequestException(
-      'At least one field must be provided for update',
-    );
+  async update(
+    id: number,
+    updateBranchProductDto: UpdateBranchProductDto,
+    roleId: number,
+    branchIds: number[],
+  ) {
+    const branchProduct = await this.findOneIncludingInactive(id);
+
+    this.checkBranchAccess(branchProduct.branchId, roleId, branchIds);
+
+    if (Object.keys(updateBranchProductDto).length === 0) {
+      throw new BadRequestException(
+        'At least one field must be provided for update',
+      );
+    }
+
+    return this.prisma.branchProduct.update({
+      where: { id },
+      data: updateBranchProductDto,
+    });
   }
 
-  return this.prisma.branchProduct.update({
-    where: { id },
-    data: updateBranchProductDto,
-  });
-}
-async remove(id: number) {
-    await this.findOne(id);
+  async remove(id: number, roleId: number, branchIds: number[]) {
+    const branchProduct = await this.findOneIncludingInactive(id);
+
+    this.checkBranchAccess(branchProduct.branchId, roleId, branchIds);
+
     return this.prisma.branchProduct.delete({
       where: { id },
     });
-  
-}
+  }
 }
