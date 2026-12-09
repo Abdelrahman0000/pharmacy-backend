@@ -1,124 +1,125 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Pharmacy Backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Backend API for a multi-branch pharmacy chain, built with NestJS, Prisma and PostgreSQL.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+> Learning project, work in progress. Built step by step as a full-stack training project.
 
-## Description
+## The idea
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+A pharmacy chain runs several branches under one brand. The catalogue is shared: a product exists once, and each branch sets its own selling price and availability. Stock is tracked per branch and per batch, because medicines expire. Every unit belongs to a batch with an expiry date, and a sale takes from the batch closest to expiry first. Purchases bring stock in, sales take it out, returns put it back, and each change leaves a movement record. Staff have accounts with roles, and roles carry permissions that are checked before an action runs.
 
-## Project setup
+## Features
 
-```bash
-$ npm install
-```
+- Multi-branch catalogue with per-branch pricing and availability
+- Batches with expiry dates, and stock tracked per branch and per batch
+- Stock movements: receiving, issuing, and transfers between branches
+- Purchase invoices from suppliers, from draft to approved
+- Sales that use the nearest-expiry batches first
+- Returns and sale cancellation that put stock back
+- Accounts: registration, email verification, sign-in, password reset
+- Roles and permissions
+- Customer and staff profiles
 
-## Compile and run the project
+## Tech stack
 
-```bash
-# development
-$ npm run start
+| Area | Stack |
+| --- | --- |
+| Framework | NestJS 12, TypeScript 6, ESM |
+| Database | PostgreSQL, Prisma 7 with the pg driver adapter |
+| Auth | JWT with Passport, argon2 password hashing |
+| Validation | class-validator, class-transformer |
+| Email | Resend |
+| Tooling | Vitest, oxlint, Prettier |
 
-# watch mode
-$ npm run start:dev
+## Requirements
 
-# production mode
-$ npm run start:prod
-```
+- Node.js 20 or newer
+- PostgreSQL
+- A Resend API key, used for account emails
 
-## Run tests
+## Getting started
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+git clone https://github.com/Abdelrahman0000/pharmacy-backend.git
+cd pharmacy-backend
+npm install
 ```
 
-## Deployment
+Create a `.env` file in the project root:
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+```dotenv
+DATABASE_URL="postgresql://user:password@localhost:5432/pharmacy?schema=public"
+JWT_SECRET="replace-with-a-long-random-string"
+JWT_EXPIRES_IN="1h"
+RESEND_API_KEY="re_xxxxxxxxxxxxxxxx"
+FRONTEND_URL="http://localhost:3000"
+PORT=3000
+```
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+`DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `RESEND_API_KEY` and `FRONTEND_URL` are required. `PORT` is optional and defaults to `3000`.
+
+Generate the Prisma client, apply the migrations, then start the server:
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+npx prisma generate --config prisma7.config.ts
+npx prisma migrate dev --config prisma7.config.ts
+npm run start:dev
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Prisma is configured through `prisma7.config.ts`, so the `--config` flag is needed on every Prisma command. The generated client is written to `src/generated/prisma` and is git ignored, so it has to be generated after a fresh clone.
 
-## Observability
+The database also needs the role and permission records the app expects before the first sign-in.
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+## Project structure
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project:
-
-```bash
-$ npm install @nestjs/observe
+```
+prisma/
+  schema.prisma        data model
+  migrations/          migration history
+prisma7.config.ts      Prisma CLI config
+src/
+  main.ts              bootstrap
+  app.module.ts        root module
+  prisma/              database client
+  auth/                registration, sign-in, email verification, password reset, JWT
+  users/               customer and staff profiles
+  products/            shared catalogue
+  branches/            branches
+  branch-products/     per-branch price and availability
+  batches/             batches and expiry dates
+  inventory/           stock levels and movements
+  suppliers/           suppliers
+  purchases/           purchase invoices
+  sales/               sales, returns, cancellation
+  email/               outgoing account emails
+  password/            password reset emails
 ```
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/overview) - it takes a single import and an app key.
+## Scripts
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+| Script | What it does |
+| --- | --- |
+| `npm run build` | Compile the project |
+| `npm run start` | Run the app |
+| `npm run start:dev` | Run with reload |
+| `npm run start:prod` | Run the built output |
+| `npm run lint` | Lint with oxlint |
+| `npm run format` | Format with Prettier |
+| `npm test` | Unit tests |
+| `npm run test:e2e` | End-to-end tests |
 
-## Resources
+Tests are still being added.
 
-Check out a few resources that may come in handy when working with NestJS:
+## Roadmap
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+| # | Step | Status |
+| --- | --- | --- |
+| 1 | Accounts and access: JWT sign-in, roles, permissions | In progress |
+| 2 | Orders and stock reservation | Next |
+| 3 | Drug offers | Planned |
+| 4 | New and best-selling product queries | Planned |
+| 5 | Notifications and expiry alerts | Planned |
+| 6 | Customer and staff chat over WebSocket | Planned |
+| 7 | AI features | Planned |
+| 8 | Delivery | Planned |
+| 9 | Deeper multi-branch operations | Planned |
