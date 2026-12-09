@@ -13,10 +13,11 @@ import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
 import { PasswordService } from '../password/Password.service.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
-
+import { JwtService } from '@nestjs/jwt';
 @Injectable()
 export class AuthService {
   constructor(
+    private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly passwordService: PasswordService,
@@ -122,7 +123,12 @@ export class AuthService {
       throw new BadRequestException('Account is deactivated');
     }
     const { password, ...userWithoutPassword } = user;
-    return userWithoutPassword;
+    const accessToken = await this.jwt.signAsync({ sub: user.id });
+
+    return {
+      user: userWithoutPassword,
+      accessToken,
+    };
   }
   async forgotPassword(data: ForgotPasswordEmailDto) {
     const user = await this.prisma.user.findUnique({
