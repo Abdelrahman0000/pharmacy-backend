@@ -18,7 +18,6 @@ import { UpdateProductDto } from './dto/update-product.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
 import { Permissions } from '../auth/decorators/permissions.decorator.js';
-@UseGuards(JwtAuthGuard)
 @Controller('products')
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
@@ -28,7 +27,7 @@ export class ProductsController {
     return this.productsService.findAll();
   }
 
-  @UseGuards(PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_PRODUCTS')
   @Get('inactive')
   findInactive() {
@@ -40,14 +39,14 @@ export class ProductsController {
     return this.productsService.findOne(id);
   }
 
-  @UseGuards(PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_PRODUCTS')
   @Post()
   create(@Body() body: CreateProductDto) {
     return this.productsService.create(body);
   }
 
-  @UseGuards(PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_PRODUCTS')
   @Put(':id')
   update(
@@ -63,14 +62,14 @@ export class ProductsController {
     return this.productsService.update(id, body);
   }
 
-  @UseGuards(PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_PRODUCTS')
   @Delete(':id')
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.productsService.remove(id);
   }
 
-  @UseGuards(PermissionsGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_PRODUCTS')
   @Patch(':id/activate')
   activate(@Param('id', ParseIntPipe) id: number) {
