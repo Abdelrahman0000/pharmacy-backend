@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -16,6 +17,12 @@ import { UpdatePurchaseDto } from './dto/update-purchase.dto.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { BatchesService } from '../batches/batches.service.js';
 
+type Actor = {
+  id: number;
+  role: string;
+  branchIds: number[];
+};
+
 @Injectable()
 export class PurchasesService {
   constructor(
@@ -26,6 +33,78 @@ export class PurchasesService {
 
   private egyptDateToUTC(date: string) {
     return fromZonedTime(`${date}T00:00:00`, 'Africa/Cairo');
+  }
+
+  private async getActor(userId: number): Promise<Actor> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            name: true,
+            isActive: true,
+          },
+        },
+        branches: {
+          where: {
+            endedAt: null,
+            branch: {
+              isActive: true,
+            },
+          },
+          select: {
+            branchId: true,
+          },
+        },
+      },
+    });
+
+    if (!user || !user.isActive || !user.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    return {
+      id: user.id,
+      role: user.role.name,
+      branchIds: user.branches.map((branch) => branch.branchId),
+    };
+  }
+
+  private assertCanAccessPurchases(actor: Actor) {
+    const allowedRoles = [
+      'EMPLOYEE',
+      'BRANCH_MANAGER',
+      'MULTI_BRANCH_MANAGER',
+      'COMPANY_OWNER',
+    ];
+
+    if (!allowedRoles.includes(actor.role)) {
+      throw new ForbiddenException('You are not allowed to access purchases');
+    }
+  }
+
+  private assertBranchAccess(actor: Actor, branchId: number) {
+    if (actor.role === 'COMPANY_OWNER') {
+      return;
+    }
+
+    if (!actor.branchIds.includes(branchId)) {
+      throw new ForbiddenException('You are not allowed to access this branch');
+    }
+  }
+
+  private getBranchScope(actor: Actor): Prisma.PurchaseWhereInput {
+    if (actor.role === 'COMPANY_OWNER') {
+      return {};
+    }
+
+    return {
+      branchId: {
+        in: actor.branchIds,
+      },
+    };
   }
 
   validateExpiryDates(items: CreatePurchaseItemDto[]) {
@@ -169,7 +248,12 @@ export class PurchasesService {
     return products;
   }
 
-  async createPurchase(data: CreatePurchaseDto) {
+  async createPurchase(userId: number, data: CreatePurchaseDto) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanAccessPurchases(actor);
+    this.assertBranchAccess(actor, data.branchId);
+
     let attempts = 0;
     const maxAttempts = 3;
 
@@ -190,7 +274,7 @@ export class PurchasesService {
               new Prisma.Decimal(0),
             );
 
-            const purchase = await tx.purchase.create({
+            return tx.purchase.create({
               data: {
                 supplierId: data.supplierId,
                 branchId: data.branchId,
@@ -234,8 +318,6 @@ export class PurchasesService {
                 },
               },
             });
-
-            return purchase;
           },
           {
             isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -280,22 +362,29 @@ export class PurchasesService {
     );
   }
 
-  async findAllPurchases(filters: GetPurchasesDto) {
-    if (filters.startDate && filters.endDate) {
-      if (new Date(filters.startDate) > new Date(filters.endDate)) {
-        throw new BadRequestException(
-          'Start date cannot be later than end date',
-        );
-      }
+  async findAllPurchases(userId: number, filters: GetPurchasesDto) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanAccessPurchases(actor);
+
+    if (
+      filters.startDate &&
+      filters.endDate &&
+      new Date(filters.startDate) > new Date(filters.endDate)
+    ) {
+      throw new BadRequestException('Start date cannot be later than end date');
     }
 
-    const where: Prisma.PurchaseWhereInput = {};
+    const where: Prisma.PurchaseWhereInput = {
+      ...this.getBranchScope(actor),
+    };
 
     if (filters.supplierId) {
       where.supplierId = filters.supplierId;
     }
 
-    if (filters.branchId) {
+    if (filters.branchId !== undefined) {
+      this.assertBranchAccess(actor, filters.branchId);
       where.branchId = filters.branchId;
     }
 
@@ -316,12 +405,11 @@ export class PurchasesService {
 
       if (filters.endDate) {
         const nextDay = new Date(`${filters.endDate}T00:00:00Z`);
-
         nextDay.setUTCDate(nextDay.getUTCDate() + 1);
 
-        const nextDayString = nextDay.toISOString().slice(0, 10);
-
-        where.createdAt.lt = this.egyptDateToUTC(nextDayString);
+        where.createdAt.lt = this.egyptDateToUTC(
+          nextDay.toISOString().slice(0, 10),
+        );
       }
     }
 
@@ -378,10 +466,7 @@ export class PurchasesService {
         take: filters.limit,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
-
-      this.prisma.purchase.count({
-        where,
-      }),
+      this.prisma.purchase.count({ where }),
     ]);
 
     return {
@@ -395,9 +480,16 @@ export class PurchasesService {
     };
   }
 
-  async findPurchaseById(id: number) {
-    const purchase = await this.prisma.purchase.findUnique({
-      where: { id },
+  async findPurchaseById(userId: number, id: number) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanAccessPurchases(actor);
+
+    const purchase = await this.prisma.purchase.findFirst({
+      where: {
+        id,
+        ...this.getBranchScope(actor),
+      },
       select: {
         id: true,
         invoiceNumber: true,
@@ -451,7 +543,23 @@ export class PurchasesService {
     return purchase;
   }
 
-  async updatePurchase(id: number, data: UpdatePurchaseDto) {
+  async updatePurchase(userId: number, id: number, data: UpdatePurchaseDto) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanAccessPurchases(actor);
+
+    this.assertBranchAccess(
+      actor,
+      data.branchId ??
+        (
+          await this.prisma.purchase.findUnique({
+            where: { id },
+            select: { branchId: true },
+          })
+        )?.branchId ??
+        0,
+    );
+
     if (
       data.supplierId === undefined &&
       data.branchId === undefined &&
@@ -482,6 +590,8 @@ export class PurchasesService {
               throw new NotFoundException(`Purchase with ID ${id} not found`);
             }
 
+            this.assertBranchAccess(actor, currentPurchase.branchId);
+
             if (currentPurchase.status !== 'DRAFT') {
               throw new ConflictException(
                 `Purchase with ID ${id} cannot be updated because its status is not DRAFT`,
@@ -492,6 +602,8 @@ export class PurchasesService {
               data.supplierId ?? currentPurchase.supplierId;
 
             const finalBranchId = data.branchId ?? currentPurchase.branchId;
+
+            this.assertBranchAccess(actor, finalBranchId);
 
             if (data.supplierId !== undefined) {
               await this.validateSupplier(tx, finalSupplierId);
@@ -507,13 +619,11 @@ export class PurchasesService {
                   connect: { id: finalSupplierId },
                 },
               }),
-
               ...(data.branchId !== undefined && {
                 branch: {
                   connect: { id: finalBranchId },
                 },
               }),
-
               ...(data.invoiceNumber !== undefined && {
                 invoiceNumber: data.invoiceNumber,
               }),
@@ -521,8 +631,6 @@ export class PurchasesService {
 
             if (data.items !== undefined) {
               this.validateExpiryDates(data.items);
-
-              await this.validateBranch(tx, finalBranchId);
 
               await this.validateProducts(tx, data.items, finalBranchId);
 
@@ -598,7 +706,11 @@ export class PurchasesService {
     );
   }
 
-  async approvePurchase(id: number) {
+  async approvePurchase(userId: number, id: number) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanAccessPurchases(actor);
+
     let attempts = 0;
     const maxAttempts = 3;
 
@@ -614,6 +726,7 @@ export class PurchasesService {
                 status: true,
                 totalAmount: true,
                 createdAt: true,
+                branchId: true,
                 supplier: {
                   select: {
                     id: true,
@@ -657,6 +770,8 @@ export class PurchasesService {
             if (!purchase) {
               throw new NotFoundException(`Purchase with ID ${id} not found`);
             }
+
+            this.assertBranchAccess(actor, purchase.branchId);
 
             if (purchase.status !== 'DRAFT') {
               throw new ConflictException(
@@ -738,7 +853,11 @@ export class PurchasesService {
     );
   }
 
-  async cancelPurchase(id: number) {
+  async cancelPurchase(userId: number, id: number) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanAccessPurchases(actor);
+
     let attempts = 0;
     const maxAttempts = 3;
 
@@ -751,12 +870,15 @@ export class PurchasesService {
               select: {
                 id: true,
                 status: true,
+                branchId: true,
               },
             });
 
             if (!purchase) {
               throw new NotFoundException(`Purchase with ID ${id} not found`);
             }
+
+            this.assertBranchAccess(actor, purchase.branchId);
 
             if (purchase.status !== 'DRAFT') {
               throw new ConflictException(
