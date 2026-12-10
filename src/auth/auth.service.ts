@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -13,6 +14,7 @@ import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
 import { PasswordService } from '../password/Password.service.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { ResendVerificationDto } from './dto/resend-verification.dto.js';
 import { JwtService } from '@nestjs/jwt';
 @Injectable()
 export class AuthService {
@@ -23,13 +25,35 @@ export class AuthService {
     private readonly passwordService: PasswordService,
   ) {}
 
+  private readonly logger = new Logger(AuthService.name);
+
   async register(data: RegisterDto) {
     const existingUserByEmail = await this.prisma.user.findUnique({
       where: { email: data.email },
     });
 
     if (existingUserByEmail) {
-      throw new ConflictException('User with this email already exists');
+      if (existingUserByEmail.isEmailVerified) {
+        throw new ConflictException('User with this email already exists');
+      }
+
+      const verificationToken = await this.createVerificationToken(
+        existingUserByEmail.id,
+      );
+
+      const verificationEmailSent = await this.sendVerificationEmail(
+        existingUserByEmail.email,
+        verificationToken,
+      );
+
+      return {
+        id: existingUserByEmail.id,
+        name: existingUserByEmail.name,
+        email: existingUserByEmail.email,
+        phone: existingUserByEmail.phone,
+        address: existingUserByEmail.address,
+        verificationEmailSent,
+      };
     }
     const existingUserByPhone = await this.prisma.user.findUnique({
       where: { phone: data.phone },
@@ -71,11 +95,12 @@ export class AuthService {
         verificationToken: token,
       };
     });
-    await this.emailService.sendVerificationEmail(
+    const verificationEmailSent = await this.sendVerificationEmail(
       result.user.email,
       result.verificationToken,
     );
-    return result.user;
+
+    return { ...result.user, verificationEmailSent };
   }
   async verifyEmail(token: VerifyEmailDto) {
     const hashedToken = createHash('sha256').update(token.token).digest('hex');
@@ -88,7 +113,7 @@ export class AuthService {
     if (existingToken.expiresAt < new Date()) {
       throw new BadRequestException('Token has expired');
     }
-    await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: existingToken.userId },
         data: { isEmailVerified: true },
@@ -98,6 +123,24 @@ export class AuthService {
       });
       return { message: 'Email verified successfully' };
     });
+  }
+  async resendVerification(data: ResendVerificationDto) {
+    const message =
+      'If the account exists and is not verified, a verification email will be sent';
+
+    const user = await this.prisma.user.findUnique({
+      where: { email: data.email },
+    });
+
+    if (!user || user.isEmailVerified) {
+      return { message };
+    }
+
+    const verificationToken = await this.createVerificationToken(user.id);
+
+    await this.sendVerificationEmail(user.email, verificationToken);
+
+    return { message };
   }
   async login(data: LoginDto) {
     if (!data.email || !data.password) {
@@ -123,7 +166,10 @@ export class AuthService {
       throw new BadRequestException('Account is deactivated');
     }
     const { password, ...userWithoutPassword } = user;
-    const accessToken = await this.jwt.signAsync({ sub: user.id });
+    const accessToken = await this.jwt.signAsync({
+      sub: user.id,
+      tokenVersion: user.tokenVersion,
+    });
 
     return {
       user: userWithoutPassword,
@@ -183,7 +229,7 @@ export class AuthService {
 
       const user = await tx.user.update({
         where: { id: existingToken.userId },
-        data: { password: hashedPassword },
+        data: { password: hashedPassword, tokenVersion: { increment: 1 } },
         select: {
           id: true,
           name: true,
@@ -200,5 +246,38 @@ export class AuthService {
         user,
       };
     });
+  }
+
+  private async sendVerificationEmail(email: string, token: string) {
+    try {
+      await this.emailService.sendVerificationEmail(email, token);
+
+      return true;
+    } catch (error) {
+      this.logger.error(
+        `Failed to send verification email to ${email}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+
+      return false;
+    }
+  }
+
+  private async createVerificationToken(userId: number) {
+    const token = randomBytes(32).toString('hex');
+    const hashedToken = createHash('sha256').update(token).digest('hex');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.emailVerificationToken.deleteMany({ where: { userId } });
+      await tx.emailVerificationToken.create({
+        data: {
+          userId,
+          token: hashedToken,
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        },
+      });
+    });
+
+    return token;
   }
 }

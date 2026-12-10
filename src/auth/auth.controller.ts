@@ -2,6 +2,7 @@ import { Body, Controller, Post } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
+import { ResendVerificationDto } from './dto/resend-verification.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
@@ -16,6 +17,10 @@ export class AuthController {
   @Post('verify-email')
   async verifyEmail(@Body() token: VerifyEmailDto) {
     return this.authService.verifyEmail(token);
+  }
+  @Post('resend-verification')
+  async resendVerification(@Body() data: ResendVerificationDto) {
+    return this.authService.resendVerification(data);
   }
   @Post('login')
   async login(@Body() data: LoginDto) {

@@ -16,13 +16,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: number }) {
+  async validate(payload: { sub: number; tokenVersion: number }) {
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       select: {
         id: true,
         isActive: true,
         roleId: true,
+        tokenVersion: true,
+        role: {
+          select: {
+            isActive: true,
+          },
+        },
         branches: {
           where: {
             endedAt: null,
@@ -34,7 +40,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       },
     });
 
-    if (!user || !user.isActive) {
+    if (
+      !user ||
+      !user.isActive ||
+      !user.role.isActive ||
+      payload.tokenVersion !== user.tokenVersion
+    ) {
       throw new UnauthorizedException();
     }
 

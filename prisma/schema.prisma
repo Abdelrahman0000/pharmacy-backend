@@ -202,6 +202,7 @@ model User {
   createdAt               DateTime                 @default(now())
   updatedAt               DateTime                 @updatedAt
   roleId                  Int
+  tokenVersion            Int                      @default(0)
   role                    Role                     @relation(fields: [roleId], references: [id])
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
