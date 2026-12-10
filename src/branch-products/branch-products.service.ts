@@ -5,11 +5,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-
-import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateBranchProductDto } from './dto/create-branch-product.dto.js';
 import { UpdateBranchProductDto } from './dto/update-branch-product.dto.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 @Injectable()
 export class BranchProductsService {
@@ -18,11 +17,12 @@ export class BranchProductsService {
   async findAll() {
     return this.prisma.branchProduct.findMany({
       where: {
+        isAvailable: true,
         branch: {
-          is: { isActive: true },
+          isActive: true,
         },
         product: {
-          is: { isActive: true },
+          isActive: true,
         },
       },
       include: {
@@ -55,11 +55,12 @@ export class BranchProductsService {
     const branchProduct = await this.prisma.branchProduct.findFirst({
       where: {
         id,
+        isAvailable: true,
         branch: {
-          is: { isActive: true },
+          isActive: true,
         },
         product: {
-          is: { isActive: true },
+          isActive: true,
         },
       },
       include: {
@@ -69,7 +70,7 @@ export class BranchProductsService {
     });
 
     if (!branchProduct) {
-      throw new NotFoundException(`Branch Product with ID ${id} not found`);
+      throw new NotFoundException('Branch product not found');
     }
 
     return branchProduct;
@@ -85,7 +86,7 @@ export class BranchProductsService {
     });
 
     if (!branchProduct) {
-      throw new NotFoundException(`Branch Product with ID ${id} not found`);
+      throw new NotFoundException('Branch product not found');
     }
 
     return branchProduct;
@@ -101,48 +102,52 @@ export class BranchProductsService {
     }
 
     if (!branchIds.includes(branchId)) {
-      throw new ForbiddenException(
-        'You do not have access to manage products in this branch',
-      );
+      throw new ForbiddenException('You do not have access to this branch');
     }
   }
 
   async create(
-    createBranchProductDto: CreateBranchProductDto,
+    dto: CreateBranchProductDto,
     roleId: number,
     branchIds: number[],
   ) {
-    this.checkBranchAccess(createBranchProductDto.branchId, roleId, branchIds);
+    this.checkBranchAccess(dto.branchId, roleId, branchIds);
 
-    const branch = await this.prisma.branch.findFirst({
-      where: {
-        id: createBranchProductDto.branchId,
-        isActive: true,
-      },
-    });
+    const [branch, product] = await Promise.all([
+      this.prisma.branch.findFirst({
+        where: {
+          id: dto.branchId,
+          isActive: true,
+        },
+      }),
+      this.prisma.product.findFirst({
+        where: {
+          id: dto.productId,
+          isActive: true,
+        },
+      }),
+    ]);
 
     if (!branch) {
-      throw new NotFoundException(
-        `Branch with ID ${createBranchProductDto.branchId} not found or not active`,
-      );
+      throw new NotFoundException('Active branch not found');
     }
 
-    const product = await this.prisma.product.findFirst({
-      where: {
-        id: createBranchProductDto.productId,
-        isActive: true,
-      },
-    });
-
     if (!product) {
-      throw new NotFoundException(
-        `Product with ID ${createBranchProductDto.productId} not found or not active`,
-      );
+      throw new NotFoundException('Active product not found');
     }
 
     try {
       return await this.prisma.branchProduct.create({
-        data: createBranchProductDto,
+        data: {
+          branchId: dto.branchId,
+          productId: dto.productId,
+          sellingPrice: dto.sellingPrice,
+          isAvailable: dto.isAvailable ?? true,
+        },
+        include: {
+          branch: true,
+          product: true,
+        },
       });
     } catch (error) {
       if (
@@ -150,7 +155,7 @@ export class BranchProductsService {
         error.code === 'P2002'
       ) {
         throw new ConflictException(
-          'This product is already linked to this branch',
+          'This product already exists in this branch',
         );
       }
 
@@ -160,7 +165,7 @@ export class BranchProductsService {
 
   async update(
     id: number,
-    updateBranchProductDto: UpdateBranchProductDto,
+    dto: UpdateBranchProductDto,
     roleId: number,
     branchIds: number[],
   ) {
@@ -168,15 +173,17 @@ export class BranchProductsService {
 
     this.checkBranchAccess(branchProduct.branchId, roleId, branchIds);
 
-    if (Object.keys(updateBranchProductDto).length === 0) {
-      throw new BadRequestException(
-        'At least one field must be provided for update',
-      );
+    if (Object.keys(dto).length === 0) {
+      throw new BadRequestException('At least one field must be provided');
     }
 
     return this.prisma.branchProduct.update({
       where: { id },
-      data: updateBranchProductDto,
+      data: dto,
+      include: {
+        branch: true,
+        product: true,
+      },
     });
   }
 
