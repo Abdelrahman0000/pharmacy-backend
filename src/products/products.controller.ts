@@ -37,7 +37,7 @@ export class ProductsController {
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('VIEW_ALL_PRODUCTS')
-  @Get('mange/:id')
+  @Get('manage/:id')
   findOneForStaff(@Param('id', ParseIntPipe) id: number) {
     return this.productsService.findOneForStaff(id);
   }
