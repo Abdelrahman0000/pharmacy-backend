@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -17,6 +18,12 @@ import { CreateSaleReturnItemDto } from './dto/create-sale-return-item.dto.js';
 import { GetSaleDto } from './dto/get-sale.dto.js';
 import { GetSaleReturnDto } from './dto/get-sale-reaturn.dto.js';
 
+type Actor = {
+  id: number;
+  role: string;
+  branchIds: number[];
+};
+
 @Injectable()
 export class SalesService {
   constructor(
@@ -24,10 +31,83 @@ export class SalesService {
     private readonly inventoryService: InventoryService,
   ) {}
 
-  private async validateUser(
-    tx: Prisma.TransactionClient,
-    userId: number,
-  ) {
+  private async getActor(userId: number): Promise<Actor> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            name: true,
+            isActive: true,
+          },
+        },
+        branches: {
+          where: {
+            endedAt: null,
+            branch: {
+              isActive: true,
+            },
+          },
+          select: {
+            branchId: true,
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!user.isActive || !user.role.isActive) {
+      throw new ForbiddenException('User is inactive');
+    }
+
+    const allowedRoles = [
+      'EMPLOYEE',
+      'BRANCH_MANAGER',
+      'MULTI_BRANCH_MANAGER',
+      'COMPANY_OWNER',
+    ];
+
+    if (!allowedRoles.includes(user.role.name)) {
+      throw new ForbiddenException(
+        'You are not allowed to access sales operations',
+      );
+    }
+
+    return {
+      id: user.id,
+      role: user.role.name,
+      branchIds: user.branches.map((item) => item.branchId),
+    };
+  }
+
+  private assertBranchAccess(actor: Actor, branchId: number) {
+    if (actor.role === 'COMPANY_OWNER') {
+      return;
+    }
+
+    if (!actor.branchIds.includes(branchId)) {
+      throw new ForbiddenException('You do not have access to this branch');
+    }
+  }
+
+  private getBranchScope(actor: Actor): Prisma.SalesWhereInput {
+    if (actor.role === 'COMPANY_OWNER') {
+      return {};
+    }
+
+    return {
+      branchId: {
+        in: actor.branchIds,
+      },
+    };
+  }
+
+  private async validateUser(tx: Prisma.TransactionClient, userId: number) {
     const user = await tx.user.findUnique({
       where: { id: userId },
       select: {
@@ -240,7 +320,10 @@ export class SalesService {
     return allocatedItems;
   }
 
-  async createSales(data: CreateSaleDto) {
+  async createSales(userId: number, data: CreateSaleDto) {
+    const actor = await this.getActor(userId);
+    this.assertBranchAccess(actor, data.branchId);
+
     let attempts = 0;
     const maxAttempts = 3;
 
@@ -296,6 +379,7 @@ export class SalesService {
             const sale = await tx.sales.create({
               data: {
                 userId: data.userId,
+                createdById: userId,
                 branchId: data.branchId,
                 invoiceNumber: data.invoiceNumber,
                 subTotal,
@@ -332,9 +416,7 @@ export class SalesService {
             });
 
             return tx.sales.findUniqueOrThrow({
-              where: {
-                id: sale.id,
-              },
+              where: { id: sale.id },
               include: {
                 items: {
                   include: {
@@ -388,7 +470,11 @@ export class SalesService {
     );
   }
 
-  async findSaleById(id: number, tx?: Prisma.TransactionClient) {
+  async findSaleById(
+    id: number,
+    tx?: Prisma.TransactionClient,
+    userId?: number,
+  ) {
     const client = tx ?? this.prisma;
 
     const sale = await client.sales.findUnique({
@@ -428,6 +514,11 @@ export class SalesService {
 
     if (!sale) {
       throw new NotFoundException(`Sale ${id} not found`);
+    }
+
+    if (userId !== undefined) {
+      const actor = await this.getActor(userId);
+      this.assertBranchAccess(actor, sale.branchId);
     }
 
     return sale;
@@ -502,7 +593,9 @@ export class SalesService {
     return saleItem;
   }
 
-  async createSalesReturn(data: CreateSaleReturnDto) {
+  async createSalesReturn(userId: number, data: CreateSaleReturnDto) {
+    const actor = await this.getActor(userId);
+
     if (!data.items || data.items.length === 0) {
       throw new BadRequestException(
         'Sales return must contain at least one item',
@@ -525,6 +618,8 @@ export class SalesService {
         return await this.prisma.$transaction(
           async (tx) => {
             const sale = await this.findSaleById(data.salesId, tx);
+
+            this.assertBranchAccess(actor, sale.branchId);
 
             if (sale.status !== 'COMPLETED') {
               throw new BadRequestException(
@@ -579,9 +674,7 @@ export class SalesService {
               const quantityAfter = inventory.quantity + item.quantity;
 
               await tx.inventory.update({
-                where: {
-                  id: inventory.id,
-                },
+                where: { id: inventory.id },
                 data: {
                   quantity: quantityAfter,
                 },
@@ -599,12 +692,8 @@ export class SalesService {
             }
 
             return tx.salesReturn.update({
-              where: {
-                id: saleReturn.id,
-              },
-              data: {
-                totalAmount,
-              },
+              where: { id: saleReturn.id },
+              data: { totalAmount },
               include: {
                 items: {
                   include: {
@@ -667,8 +756,17 @@ export class SalesService {
       'Sales return transaction failed after maximum retry attempts',
     );
   }
-  async findAllSales(data: GetSaleDto) {
-    const where: Prisma.SalesWhereInput = {};
+
+  async findAllSales(userId: number, data: GetSaleDto) {
+    const actor = await this.getActor(userId);
+
+    if (data.branchId !== undefined) {
+      this.assertBranchAccess(actor, data.branchId);
+    }
+
+    const where: Prisma.SalesWhereInput = {
+      ...this.getBranchScope(actor),
+    };
 
     if (data.userId !== undefined) {
       where.userId = data.userId;
@@ -700,6 +798,7 @@ export class SalesService {
         select: {
           id: true,
           userId: true,
+          createdById: true,
           branchId: true,
           invoiceNumber: true,
           status: true,
@@ -735,9 +834,7 @@ export class SalesService {
         take: data.limit,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
-      this.prisma.sales.count({
-        where,
-      }),
+      this.prisma.sales.count({ where }),
     ]);
 
     return {
@@ -750,7 +847,12 @@ export class SalesService {
       },
     };
   }
-  async findSaleReturnById(id: number, tx?: Prisma.TransactionClient) {
+
+  async findSaleReturnById(
+    id: number,
+    tx?: Prisma.TransactionClient,
+    userId?: number,
+  ) {
     const client = tx ?? this.prisma;
 
     const saleReturn = await client.salesReturn.findUnique({
@@ -800,24 +902,43 @@ export class SalesService {
       throw new NotFoundException(`Sales return ${id} not found`);
     }
 
+    if (userId !== undefined) {
+      const actor = await this.getActor(userId);
+      this.assertBranchAccess(actor, saleReturn.sales.branchId);
+    }
+
     return saleReturn;
   }
-  async findAllSalesReturn(data: GetSaleReturnDto) {
-    const where: Prisma.SalesReturnWhereInput = {};
 
-    if (data.userId !== undefined || data.branchId !== undefined) {
-      where.sales = {
-        ...(data.userId !== undefined && {
-          userId: data.userId,
-        }),
-        ...(data.branchId !== undefined && {
-          branchId: data.branchId,
-        }),
-      };
+  async findAllSalesReturn(userId: number, data: GetSaleReturnDto) {
+    const actor = await this.getActor(userId);
+
+    if (data.branchId !== undefined) {
+      this.assertBranchAccess(actor, data.branchId);
     }
+
+    const salesWhere: Prisma.SalesWhereInput = {
+      ...this.getBranchScope(actor),
+    };
+
+    if (data.userId !== undefined) {
+      salesWhere.userId = data.userId;
+    }
+
+    if (data.branchId !== undefined) {
+      salesWhere.branchId = data.branchId;
+    }
+
+    const where: Prisma.SalesReturnWhereInput = {
+      sales: {
+        is: salesWhere,
+      },
+    };
+
     if (data.salesId !== undefined) {
       where.salesId = data.salesId;
     }
+
     if (data.returnNumber) {
       where.returnNumber = data.returnNumber;
     }
@@ -827,7 +948,9 @@ export class SalesService {
         gte: new Date(data.startDate),
       };
     }
+
     const skip = (data.page - 1) * data.limit;
+
     const [saleReturn, total] = await this.prisma.$transaction([
       this.prisma.salesReturn.findMany({
         where,
@@ -874,13 +997,11 @@ export class SalesService {
         take: data.limit,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
-      this.prisma.salesReturn.count({
-        where,
-      }),
+      this.prisma.salesReturn.count({ where }),
     ]);
+
     return {
       data: saleReturn,
-
       meta: {
         total,
         page: data.page,
@@ -890,7 +1011,8 @@ export class SalesService {
     };
   }
 
-  async cancelSale(id: number) {
+  async cancelSale(userId: number, id: number) {
+    const actor = await this.getActor(userId);
     const maxAttempts = 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -915,6 +1037,8 @@ export class SalesService {
             if (!sale) {
               throw new NotFoundException(`Sale ${id} not found`);
             }
+
+            this.assertBranchAccess(actor, sale.branchId);
 
             if (sale.status !== 'COMPLETED') {
               throw new BadRequestException(`Sale ${id} is already cancelled`);
@@ -948,9 +1072,7 @@ export class SalesService {
               }
 
               const updatedInventory = await tx.inventory.update({
-                where: {
-                  id: inventory.id,
-                },
+                where: { id: inventory.id },
                 data: {
                   quantity: {
                     increment: remainingQuantity,
