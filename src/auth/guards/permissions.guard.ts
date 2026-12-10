@@ -32,6 +32,9 @@ export class PermissionsGuard implements CanActivate {
     const userPermissions = await this.prisma.rolePermission.findMany({
       where: {
         roleId: user.roleId,
+        permission: {
+          isActive: true,
+        },
       },
       select: {
         permission: {
