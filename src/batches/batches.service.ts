@@ -1,16 +1,21 @@
-
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
-import { CreateBatchDto } from './dto/create-batch.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { UpdateBatchDto } from './dto/update-batch.dto.js';
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
+
+type Actor = {
+  id: number;
+  role: string;
+  branchIds: number[];
+};
 
 @Injectable()
 export class BatchesService {
@@ -20,64 +25,127 @@ export class BatchesService {
     return fromZonedTime(`${date}T00:00:00`, 'Africa/Cairo');
   }
 
-  async findAll() {
-    return await this.prisma.batch.findMany({
-      include: { product: true },
+  private async getActor(userId: number): Promise<Actor> {
+    const user = await this.prisma.user.findUnique({
+      where: {
+        id: userId,
+      },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            name: true,
+            isActive: true,
+          },
+        },
+        branches: {
+          where: {
+            endedAt: null,
+            branch: {
+              isActive: true,
+            },
+          },
+          select: {
+            branchId: true,
+          },
+        },
+      },
+    });
+
+    if (!user || !user.isActive || !user.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    return {
+      id: user.id,
+      role: user.role.name,
+      branchIds: user.branches.map((branch) => branch.branchId),
+    };
+  }
+
+  private assertCanView(actor: Actor) {
+    const allowedRoles = [
+      'EMPLOYEE',
+      'BRANCH_MANAGER',
+      'MULTI_BRANCH_MANAGER',
+      'COMPANY_OWNER',
+    ];
+
+    if (!allowedRoles.includes(actor.role)) {
+      throw new ForbiddenException('You are not allowed to view batches');
+    }
+  }
+
+  private assertCanManage(actor: Actor) {
+    const allowedRoles = ['MULTI_BRANCH_MANAGER', 'COMPANY_OWNER'];
+
+    if (!allowedRoles.includes(actor.role)) {
+      throw new ForbiddenException('You are not allowed to manage batches');
+    }
+  }
+
+  private getBatchScope(actor: Actor): Prisma.BatchWhereInput {
+    if (actor.role === 'COMPANY_OWNER') {
+      return {};
+    }
+
+    return {
+      inventory: {
+        some: {
+          branchId: {
+            in: actor.branchIds,
+          },
+          branch: {
+            isActive: true,
+          },
+        },
+      },
+    };
+  }
+
+  async findAll(userId: number) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanView(actor);
+
+    return this.prisma.batch.findMany({
+      where: this.getBatchScope(actor),
+      include: {
+        product: true,
+      },
+      orderBy: {
+        id: 'asc',
+      },
     });
   }
 
-  async findOne(id: number) {
-    const result = await this.prisma.batch.findUnique({
-      where: { id },
-      include: { product: true },
+  async findOne(id: number, userId: number) {
+    const actor = await this.getActor(userId);
+
+    this.assertCanView(actor);
+
+    const result = await this.prisma.batch.findFirst({
+      where: {
+        id,
+        ...this.getBatchScope(actor),
+      },
+      include: {
+        product: true,
+      },
     });
 
     if (!result) {
-      throw new NotFoundException('invalid Id');
+      throw new NotFoundException('Batch not found');
     }
 
     return result;
   }
 
-  async create(createBatchDto: CreateBatchDto) {
-    const product = await this.prisma.product.findFirst({
-      where: {
-        id: createBatchDto.productId,
-        isActive: true,
-      },
-    });
+  async update(id: number, updateBatchDto: UpdateBatchDto, userId: number) {
+    const actor = await this.getActor(userId);
 
-    if (!product) {
-      throw new NotFoundException(
-        'the product is not found or not active',
-      );
-    }
-
-    try {
-      return await this.prisma.batch.create({
-        data: {
-          ...createBatchDto,
-          expiryDate: this.egyptDateToUTC(
-            createBatchDto.expiryDate,
-          ),
-        },
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new ConflictException(
-          'This product is already linked to this batch',
-        );
-      }
-
-      throw error;
-    }
-  }
-
-  async update(id: number, updateBatchDto: UpdateBatchDto) {
-    await this.findOne(id);
+    this.assertCanManage(actor);
 
     if (Object.keys(updateBatchDto).length === 0) {
       throw new BadRequestException(
@@ -86,24 +154,97 @@ export class BatchesService {
     }
 
     try {
-      return await this.prisma.batch.update({
-        where: { id },
-        data: {
-          ...updateBatchDto,
-          ...(updateBatchDto.expiryDate !== undefined && {
-            expiryDate: this.egyptDateToUTC(
-              updateBatchDto.expiryDate,
-            ),
-          }),
+      return await this.prisma.$transaction(
+        async (tx) => {
+          const batch = await tx.batch.findFirst({
+            where: {
+              id,
+              ...this.getBatchScope(actor),
+            },
+          });
+
+          if (!batch) {
+            throw new NotFoundException('Batch not found');
+          }
+
+          const hasHistory = await tx.batch.findFirst({
+            where: {
+              id,
+              OR: [
+                {
+                  purchaseItems: {
+                    some: {},
+                  },
+                },
+                {
+                  salesItems: {
+                    some: {},
+                  },
+                },
+                {
+                  inventory: {
+                    some: {
+                      stockMovements: {
+                        some: {},
+                      },
+                    },
+                  },
+                },
+                {
+                  stockRequests: {
+                    some: {},
+                  },
+                },
+              ],
+            },
+            select: {
+              id: true,
+            },
+          });
+
+          if (hasHistory) {
+            throw new ConflictException(
+              'This batch cannot be updated because it has historical records',
+            );
+          }
+
+          return tx.batch.update({
+            where: {
+              id,
+            },
+            data: {
+              ...(updateBatchDto.batchNumber !== undefined && {
+                batchNumber: updateBatchDto.batchNumber,
+              }),
+              ...(updateBatchDto.expiryDate !== undefined && {
+                expiryDate: this.egyptDateToUTC(updateBatchDto.expiryDate),
+              }),
+            },
+            include: {
+              product: true,
+            },
+          });
         },
-      });
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
         throw new ConflictException(
-          'This product is already linked to this batch',
+          'This batch number already exists for this product',
+        );
+      }
+
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2034'
+      ) {
+        throw new ConflictException(
+          'Batch update conflicted with another operation. Please try again',
         );
       }
 
@@ -111,17 +252,13 @@ export class BatchesService {
     }
   }
 
-  async remove(id: number) {
-    await this.findOne(id);
-
-    return this.prisma.batch.delete({
-      where: { id },
-    });
-  }
-
   async createTransactionBatch(
     tx: Prisma.TransactionClient,
-    createBatchDto: CreateBatchDto,
+    createBatchDto: {
+      productId: number;
+      batchNumber: string;
+      expiryDate: string;
+    },
   ) {
     const product = await tx.product.findFirst({
       where: {
@@ -131,9 +268,7 @@ export class BatchesService {
     });
 
     if (!product) {
-      throw new NotFoundException(
-        'The product is not found or not active',
-      );
+      throw new NotFoundException('The product is not found or not active');
     }
 
     const existingBatch = await tx.batch.findUnique({
@@ -152,9 +287,7 @@ export class BatchesService {
         'yyyy-MM-dd',
       );
 
-      const requestedExpiry = createBatchDto.expiryDate;
-
-      if (existingExpiry !== requestedExpiry) {
+      if (existingExpiry !== createBatchDto.expiryDate) {
         throw new ConflictException(
           'This batch number already exists with a different expiry date',
         );
@@ -167,9 +300,7 @@ export class BatchesService {
       return await tx.batch.create({
         data: {
           ...createBatchDto,
-          expiryDate: this.egyptDateToUTC(
-            createBatchDto.expiryDate,
-          ),
+          expiryDate: this.egyptDateToUTC(createBatchDto.expiryDate),
         },
       });
     } catch (error) {
@@ -177,9 +308,7 @@ export class BatchesService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException(
-          'This batch already exists',
-        );
+        throw new ConflictException('This batch already exists');
       }
 
       throw error;
