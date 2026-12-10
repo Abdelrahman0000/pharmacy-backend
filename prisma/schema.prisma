@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -24,19 +23,21 @@ model Product {
   branches         BranchProduct[]
   purchaseItems    PurchaseItem[]
   salesItems       SalesItem[]
+  stockRequests    StockRequest[]
 }
 
 model Branch {
-  id           Int             @id @default(autoincrement())
-  name         String
-  address      String
-  createdAt    DateTime        @default(now())
-  isActive     Boolean         @default(true)
-  products     BranchProduct[]
-  inventory    Inventory[]
-  purchases    Purchase[]
-  sales        Sales[]
-  userBranches UserBranch[]
+  id            Int             @id @default(autoincrement())
+  name          String
+  address       String
+  createdAt     DateTime        @default(now())
+  isActive      Boolean         @default(true)
+  products      BranchProduct[]
+  inventory     Inventory[]
+  purchases     Purchase[]
+  sales         Sales[]
+  userBranches  UserBranch[]
+  stockRequests StockRequest[]
 }
 
 model BranchProduct {
@@ -61,6 +62,7 @@ model Batch {
   inventory     Inventory[]
   purchaseItems PurchaseItem[]
   salesItems    SalesItem[]
+  stockRequests StockRequest[]
 
   @@unique([productId, batchNumber])
 }
@@ -96,6 +98,47 @@ enum StockMovementType {
   SALE_CANCEL
   TRANSFER_IN
   TRANSFER_OUT
+}
+
+enum StockRequestType {
+  STOCK_IN
+  STOCK_OUT
+}
+
+enum StockRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model StockRequest {
+  id              Int                @id @default(autoincrement())
+  branchId        Int
+  type            StockRequestType
+  status          StockRequestStatus @default(PENDING)
+  quantity        Int
+  batchId         Int?
+  productId       Int?
+  batchNumber     String?
+  expiryDate      DateTime?
+  requestedById   Int
+  processedById   Int?
+  rejectionReason String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  processedAt     DateTime?
+
+  branch      Branch   @relation(fields: [branchId], references: [id])
+  batch       Batch?   @relation(fields: [batchId], references: [id])
+  product     Product? @relation(fields: [productId], references: [id])
+  requestedBy User     @relation("StockRequestCreator", fields: [requestedById], references: [id])
+  processedBy User?    @relation("StockRequestProcessor", fields: [processedById], references: [id])
+
+  @@index([branchId, status])
+  @@index([requestedById])
+  @@index([processedById])
+  @@index([batchId])
+  @@index([productId])
 }
 
 model Supplier {
@@ -168,21 +211,23 @@ model User {
   branches                UserBranch[]
   roleHistory             UserRoleHistory[]        @relation("RoleHistoryUser")
   roleChangesMade         UserRoleHistory[]        @relation("RoleHistoryChangedBy")
+  stockRequestsCreated    StockRequest[]           @relation("StockRequestCreator")
+  stockRequestsProcessed  StockRequest[]           @relation("StockRequestProcessor")
 
   @@index([roleId])
   @@map("Customer")
 }
 
 model Role {
-  id                Int                 @id @default(autoincrement())
-  name              String              @unique
-  description       String?
-  isActive          Boolean             @default(true)
-  createdAt         DateTime            @default(now())
-  users             User[]
-  permissions       RolePermission[]
-  oldRoleHistories  UserRoleHistory[]   @relation("OldRole")
-  newRoleHistories  UserRoleHistory[]   @relation("NewRole")
+  id               Int               @id @default(autoincrement())
+  name             String            @unique
+  description      String?
+  isActive         Boolean           @default(true)
+  createdAt        DateTime          @default(now())
+  users            User[]
+  permissions      RolePermission[]
+  oldRoleHistories UserRoleHistory[] @relation("OldRole")
+  newRoleHistories UserRoleHistory[] @relation("NewRole")
 }
 
 model Permission {
@@ -206,11 +251,11 @@ model RolePermission {
 }
 
 model JobTitle {
-  id          Int             @id @default(autoincrement())
-  name        String          @unique
+  id          Int            @id @default(autoincrement())
+  name        String         @unique
   description String?
-  isActive    Boolean         @default(true)
-  createdAt   DateTime        @default(now())
+  isActive    Boolean        @default(true)
+  createdAt   DateTime       @default(now())
   users       UserJobTitle[]
 }
 

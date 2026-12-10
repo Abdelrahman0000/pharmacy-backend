@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 
 import { fromZonedTime } from 'date-fns-tz';
@@ -63,8 +64,10 @@ export class InventoryService {
       },
     });
 
-    if (!branchProduct) {
-      throw new BadRequestException('Product is not registered in this branch');
+    if (!branchProduct || !branchProduct.isAvailable) {
+      throw new BadRequestException(
+        'Product is not available in this branch',
+      );
     }
   }
 
@@ -382,25 +385,47 @@ export class InventoryService {
     }
   }
 
-  async findMovements(filters: FilterStockMovementsDto) {
+  async findMovements(
+    filters: FilterStockMovementsDto,
+    allowedBranchIds?: number[],
+  ) {
     if (filters.startDate && filters.endDate) {
       if (filters.startDate > filters.endDate) {
-        throw new BadRequestException('Start date cannot be after end date');
+        throw new BadRequestException(
+          'Start date cannot be after end date',
+        );
       }
     }
 
     const where: Prisma.StockMovementWhereInput = {};
     const inventoryWhere: Prisma.InventoryWhereInput = {};
 
-    if (filters.branchId) {
+    if (filters.branchId !== undefined) {
+      if (
+        allowedBranchIds !== undefined &&
+        !allowedBranchIds.includes(filters.branchId)
+      ) {
+        throw new ForbiddenException(
+          'You are not allowed to view movements for this branch',
+        );
+      }
+
       inventoryWhere.branchId = filters.branchId;
+    } else if (allowedBranchIds !== undefined) {
+      inventoryWhere.branchId = {
+        in: allowedBranchIds,
+      };
     }
 
-    if (filters.batchId) {
+    if (filters.batchId !== undefined) {
       inventoryWhere.batchId = filters.batchId;
     }
 
-    if (filters.branchId || filters.batchId) {
+    if (
+      filters.branchId !== undefined ||
+      filters.batchId !== undefined ||
+      allowedBranchIds !== undefined
+    ) {
       where.inventory = {
         is: inventoryWhere,
       };
