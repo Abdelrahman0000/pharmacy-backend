@@ -18,6 +18,7 @@ import { UpdateProductDto } from './dto/update-product.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
 import { Permissions } from '../auth/decorators/permissions.decorator.js';
+
 @Controller('products')
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
@@ -28,10 +29,17 @@ export class ProductsController {
   }
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('MANAGE_PRODUCTS')
-  @Get('inactive')
-  findInactive() {
-    return this.productsService.findInactive();
+  @Permissions('VIEW_ALL_PRODUCTS')
+  @Get('all')
+  findAllForStaff() {
+    return this.productsService.findAllForStaff();
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('VIEW_ALL_PRODUCTS')
+  @Get(':id')
+  findOneForStaff(@Param('id', ParseIntPipe) id: number) {
+    return this.productsService.findOneForStaff(id);
   }
 
   @Get(':id')

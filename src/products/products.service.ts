@@ -1,4 +1,3 @@
-
 import {
   ConflictException,
   Injectable,
@@ -14,36 +13,43 @@ import { UpdateProductDto } from './dto/update-product.dto.js';
 export class ProductsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Get active products
   async findAll() {
     return this.prisma.product.findMany({
       where: { isActive: true },
     });
   }
 
-  // Get inactive products
-  async findInactive() {
-    return this.prisma.product.findMany({
-      where: { isActive: false },
-    });
+  async findAllForStaff() {
+    return this.prisma.product.findMany();
   }
 
-  // Get one product
   async findOne(id: number) {
-    const product = await this.prisma.product.findUnique({
-      where: { id },
+    const product = await this.prisma.product.findFirst({
+      where: {
+        id,
+        isActive: true,
+      },
     });
 
     if (!product) {
-      throw new NotFoundException(
-        `Product with ID ${id} not found`,
-      );
+      throw new NotFoundException(`Product with ID ${id} not found`);
     }
 
     return product;
   }
 
-  // Create product
+  async findOneForStaff(id: number) {
+    const product = await this.prisma.product.findUnique({
+      where: { id },
+    });
+
+    if (!product) {
+      throw new NotFoundException(`Product with ID ${id} not found`);
+    }
+
+    return product;
+  }
+
   async create(data: CreateProductDto) {
     try {
       return await this.prisma.product.create({
@@ -63,9 +69,8 @@ export class ProductsService {
     }
   }
 
-  // Update product
   async update(id: number, data: UpdateProductDto) {
-    await this.findOne(id);
+    await this.findOneForStaff(id);
 
     try {
       return await this.prisma.product.update({
@@ -86,14 +91,11 @@ export class ProductsService {
     }
   }
 
-  // Soft delete product
   async remove(id: number) {
-    const product = await this.findOne(id);
+    const product = await this.findOneForStaff(id);
 
     if (!product.isActive) {
-      throw new NotFoundException(
-        `Product with ID ${id} is already inactive`,
-      );
+      throw new ConflictException(`Product with ID ${id} is already inactive`);
     }
 
     return this.prisma.product.update({
@@ -102,14 +104,11 @@ export class ProductsService {
     });
   }
 
-  // Reactivate product
   async activate(id: number) {
-    const product = await this.findOne(id);
+    const product = await this.findOneForStaff(id);
 
     if (product.isActive) {
-      throw new ConflictException(
-        `Product with ID ${id} is already active`,
-      );
+      throw new ConflictException(`Product with ID ${id} is already active`);
     }
 
     return this.prisma.product.update({
