@@ -39,6 +39,7 @@ model Branch {
   userBranches  UserBranch[]
   stockRequests StockRequest[]
   zoneRates BranchZoneRate[]
+  schedules BranchSchedule[]
 }
 
 model BranchProduct {
@@ -474,4 +475,33 @@ model BranchZoneRate {
   @@unique([branchId, zoneId])
   @@index([zoneId, isActive])
   @@index([branchId, isActive])
+}
+enum WeekDay {
+  SATURDAY
+  SUNDAY
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+}
+
+model BranchSchedule {
+  id          Int      @id @default(autoincrement())
+
+  branchId    Int
+  dayOfWeek   WeekDay
+
+  startMinute Int
+  endMinute   Int
+
+  isClosed    Boolean  @default(false)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, dayOfWeek, startMinute])
+  @@index([branchId, dayOfWeek])
 }
