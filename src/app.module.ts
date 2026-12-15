@@ -14,6 +14,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { UsersModule } from './users/users.module.js';
 import { EmailModule } from './email/email.module.js';
 import { SalesModule } from './sales/sales.module.js';
+import { DeliveryModule } from './delivery/delivery.module.js';
 
 
 @Module({
@@ -33,6 +34,7 @@ import { SalesModule } from './sales/sales.module.js';
     UsersModule,
     EmailModule,
     SalesModule,
+    DeliveryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
