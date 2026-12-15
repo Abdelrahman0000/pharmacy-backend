@@ -1,4 +1,48 @@
-import { Controller } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+
+import { DeliveryService } from './delivery.service.js';
+import { CreateDeliveryZoneDto } from './dto/create-delivery-zone.dto.js';
+import { UpdateDeliveryZoneDto } from './dto/update-delivery-zone.dto.js';
+import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
 
 @Controller('delivery')
-export class DeliveryController {}
+export class DeliveryController {
+  constructor(private readonly deliveryService: DeliveryService) {}
+
+  @Get('zones')
+  findAllZones(@Query() query: FindDeliveryZonesDto) {
+    return this.deliveryService.findAllZones(query);
+  }
+  @Get('zones/:id')
+  findOneZone(@Param('id', ParseIntPipe) id: number) {
+    return this.deliveryService.findOneZone(id);
+  }
+  @Post('zones')
+  createZone(@Body() dto: CreateDeliveryZoneDto) {
+    return this.deliveryService.createZone(dto);
+  }
+  @Patch('zones/:id')
+  updateZone(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateDeliveryZoneDto,
+  ) {
+    return this.deliveryService.updateZone(id, dto);
+  }
+  @Patch('zones/:id/deactivate')
+  deactivateZone(@Param('id', ParseIntPipe) id: number) {
+    return this.deliveryService.deactivateZone(id);
+  }
+  @Patch('zones/:id/activate')
+  activateZone(@Param('id', ParseIntPipe) id: number) {
+    return this.deliveryService.activateZone(id);
+  }
+}
