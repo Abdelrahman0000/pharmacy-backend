@@ -7,101 +7,16 @@ datasource db {
   provider = "postgresql"
 }
 
-model Product {
-  id               Int             @id @default(autoincrement())
-  name             String
-  createdAt        DateTime        @default(now())
-  activeIngredient String
-  barcode          String?         @unique
-  dosageForm       String
-  isActive         Boolean         @default(true)
-  manufacturer     String
-  strength         String
-  updatedAt        DateTime        @updatedAt
-  imageUrl         String?
-  batches          Batch[]
-  branches         BranchProduct[]
-  purchaseItems    PurchaseItem[]
-  salesItems       SalesItem[]
-  stockRequests    StockRequest[]
-  cartItems CartItem[]
-  orderItems OrderItem[]
-}
-
-model Branch {
-  id            Int             @id @default(autoincrement())
-  name          String
-  address       String
-  createdAt     DateTime        @default(now())
-  isActive      Boolean         @default(true)
-  products      BranchProduct[]
-  inventory     Inventory[]
-  purchases     Purchase[]
-  sales         Sales[]
-  userBranches  UserBranch[]
-  stockRequests StockRequest[]
-  zoneRates BranchZoneRate[]
-  schedules BranchSchedule[]
-  orders Order[]
-  deliveryTrips DeliveryTrip[]
-}
-
-model BranchProduct {
-  id           Int     @id @default(autoincrement())
-  branchId     Int
-  productId    Int
-  sellingPrice Decimal @db.Decimal(10, 2)
-  isAvailable  Boolean @default(true)
-  branch       Branch  @relation(fields: [branchId], references: [id])
-  product      Product @relation(fields: [productId], references: [id])
-
-  @@unique([branchId, productId])
-}
-
-model Batch {
-  id            Int            @id @default(autoincrement())
-  productId     Int
-  batchNumber   String
-  expiryDate    DateTime
-  createdAt     DateTime       @default(now())
-  product       Product        @relation(fields: [productId], references: [id])
-  inventory     Inventory[]
-  purchaseItems PurchaseItem[]
-  salesItems    SalesItem[]
-  stockRequests StockRequest[]
-
-  @@unique([productId, batchNumber])
-}
-
-model Inventory {
-  id             Int             @id @default(autoincrement())
-  branchId       Int
-  batchId        Int
-  quantity       Int             @default(0)
-  batch          Batch           @relation(fields: [batchId], references: [id])
-  branch         Branch          @relation(fields: [branchId], references: [id])
-  reservedQuantity Int @default(0)
-  stockMovements StockMovement[]
-allocations OrderItemAllocation[]
-  @@unique([branchId, batchId])
-  @@index([batchId])
-}
-
-model StockMovement {
-  id             Int               @id @default(autoincrement())
-  inventoryId    Int
-  type           StockMovementType
-  quantity       Int
-  quantityBefore Int
-  quantityAfter  Int
-  createdAt      DateTime          @default(now())
-  inventory      Inventory         @relation(fields: [inventoryId], references: [id])
-}
+// =========================
+// Existing pharmacy enums
+// =========================
 
 enum StockMovementType {
   STOCK_IN
   STOCK_OUT
   STOCK_RETURN
+  SALE
+  DAMAGED
   SALE_CANCEL
   TRANSFER_IN
   TRANSFER_OUT
@@ -116,6 +31,230 @@ enum StockRequestStatus {
   PENDING
   APPROVED
   REJECTED
+}
+
+enum PurchaseStatus {
+  DRAFT
+  APPROVED
+}
+
+enum SalesStatus {
+  COMPLETED
+  CANCELLED
+}
+
+enum AddressType {
+  HOME
+  WORK
+  OTHER
+}
+
+// =========================
+// Delivery enums
+// =========================
+
+enum DeliveryType {
+  STANDARD
+  EXPRESS
+  SUPER_EXPRESS
+  SCHEDULED
+}
+
+enum OrderStatus {
+  PENDING
+  PREPARING
+  READY_FOR_DELIVERY
+  OUT_FOR_DELIVERY
+  CANCELLATION_REQUESTED
+  RETURNING
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+}
+
+enum PaymentStatus {
+  PENDING
+  COLLECTED
+}
+
+enum AllocationStatus {
+  RESERVED
+  RELEASED
+  CONSUMED
+}
+
+enum OrderEventType {
+  STATUS_CHANGED
+  DRIVER_ASSIGNED
+  DRIVER_CHANGED
+  TRIP_REMOVED
+  SCHEDULE_CHANGED
+  DELIVERY_FAILED
+  RETURN_RECEIVED
+  INSPECTION_RESULT
+  CASH_COLLECTED
+  MANUAL_CONFIRMATION
+  OTP_LOCKED
+  CAPACITY_OVERRIDE
+}
+
+enum DeliveryTripStatus {
+  PLANNED
+  IN_PROGRESS
+  RETURNING
+  COMPLETED
+  CANCELLED
+}
+
+enum DeliveryStatus {
+  WAITING_DRIVER
+  ASSIGNED
+  PICKED_UP
+  DELIVERED
+  FAILED
+  RETURNED
+  CANCELLED
+}
+
+enum ConfirmationMethod {
+  OTP
+  MANUAL
+}
+
+enum DeliveryFailureReason {
+  CUSTOMER_ABSENT
+  CUSTOMER_REFUSED
+  ADDRESS_UNREACHABLE
+  CONTACT_FAILED
+  OTHER
+}
+
+enum OrderCancellationReason {
+  PREPARATION_TIMEOUT
+  CUSTOMER_REQUEST
+  BRANCH_UNABLE
+  DELIVERY_FAILED
+  OTHER
+}
+
+// =========================
+// Products, branches, stock
+// =========================
+
+model Product {
+  id                   Int             @id @default(autoincrement())
+  name                 String
+  activeIngredient     String
+  barcode              String?         @unique
+  dosageForm           String
+  manufacturer         String
+  strength             String
+  imageUrl             String?
+  requiresPrescription Boolean         @default(false)
+  isActive             Boolean         @default(true)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  batches              Batch[]
+  branches             BranchProduct[]
+  purchaseItems        PurchaseItem[]
+  salesItems           SalesItem[]
+  stockRequests        StockRequest[]
+  cartItems            CartItem[]
+  orderItems           OrderItem[]
+}
+
+model Branch {
+  id                        Int                @id @default(autoincrement())
+  name                      String
+  address                   String
+  latitude                  Decimal?           @db.Decimal(10, 7)
+  longitude                 Decimal?           @db.Decimal(10, 7)
+  deliveryEnabled           Boolean            @default(false)
+  scheduledCapacityPerWindow Int               @default(0)
+  isActive                  Boolean            @default(true)
+  createdAt                 DateTime           @default(now())
+
+  products                  BranchProduct[]
+  inventory                 Inventory[]
+  purchases                 Purchase[]
+  sales                     Sales[]
+  userBranches              UserBranch[]
+  stockRequests             StockRequest[]
+  zoneRates                 BranchZoneRate[]
+  schedules                 BranchSchedule[]
+  carts                     Cart[]
+  orders                    Order[]
+  deliveryTrips             DeliveryTrip[]
+}
+
+model BranchProduct {
+  id           Int     @id @default(autoincrement())
+  branchId     Int
+  productId    Int
+  sellingPrice Decimal @db.Decimal(10, 2)
+  isAvailable  Boolean @default(true)
+
+  branch       Branch  @relation(fields: [branchId], references: [id])
+  product      Product @relation(fields: [productId], references: [id])
+
+  @@unique([branchId, productId])
+}
+
+model Batch {
+  id            Int            @id @default(autoincrement())
+  productId     Int
+  batchNumber   String
+  expiryDate    DateTime
+  createdAt     DateTime       @default(now())
+
+  product       Product        @relation(fields: [productId], references: [id])
+  inventory     Inventory[]
+  purchaseItems PurchaseItem[]
+  salesItems    SalesItem[]
+  stockRequests StockRequest[]
+
+  @@unique([productId, batchNumber])
+  @@index([productId, expiryDate])
+}
+
+model Inventory {
+  id               Int                    @id @default(autoincrement())
+  branchId         Int
+  batchId          Int
+  quantity         Int                    @default(0)
+  reservedQuantity Int                    @default(0)
+
+  batch            Batch                  @relation(fields: [batchId], references: [id])
+  branch           Branch                 @relation(fields: [branchId], references: [id])
+  stockMovements   StockMovement[]
+  allocations      OrderItemAllocation[]
+
+  @@unique([branchId, batchId])
+  @@index([batchId])
+}
+
+model StockMovement {
+  id             Int               @id @default(autoincrement())
+  inventoryId    Int
+  saleId         Int?
+  createdById    Int?
+  type           StockMovementType
+  quantity       Int
+  quantityBefore Int
+  quantityAfter  Int
+  createdAt      DateTime          @default(now())
+
+  inventory      Inventory         @relation(fields: [inventoryId], references: [id])
+  sale           Sales?            @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  createdBy      User?             @relation("StockMovementCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([inventoryId, createdAt])
+  @@index([saleId])
+  @@index([createdById])
 }
 
 model StockRequest {
@@ -135,11 +274,11 @@ model StockRequest {
   updatedAt       DateTime           @updatedAt
   processedAt     DateTime?
 
-  branch      Branch   @relation(fields: [branchId], references: [id])
-  batch       Batch?   @relation(fields: [batchId], references: [id])
-  product     Product? @relation(fields: [productId], references: [id])
-  requestedBy User     @relation("StockRequestCreator", fields: [requestedById], references: [id])
-  processedBy User?    @relation("StockRequestProcessor", fields: [processedById], references: [id])
+  branch          Branch   @relation(fields: [branchId], references: [id])
+  batch           Batch?   @relation(fields: [batchId], references: [id])
+  product         Product? @relation(fields: [productId], references: [id])
+  requestedBy     User     @relation("StockRequestCreator", fields: [requestedById], references: [id])
+  processedBy     User?    @relation("StockRequestProcessor", fields: [processedById], references: [id])
 
   @@index([branchId, status])
   @@index([requestedById])
@@ -147,6 +286,10 @@ model StockRequest {
   @@index([batchId])
   @@index([productId])
 }
+
+// =========================
+// Suppliers and purchases
+// =========================
 
 model Supplier {
   id        Int        @id @default(autoincrement())
@@ -156,8 +299,8 @@ model Supplier {
   address   String?
   isActive  Boolean    @default(true)
   createdAt DateTime   @default(now())
-  purchases Purchase[]
   updatedAt DateTime   @updatedAt
+  purchases Purchase[]
 }
 
 model Purchase {
@@ -169,6 +312,7 @@ model Purchase {
   totalAmount   Decimal        @default(0) @db.Decimal(12, 2)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
+
   items         PurchaseItem[]
   supplier      Supplier       @relation(fields: [supplierId], references: [id])
   branch        Branch         @relation(fields: [branchId], references: [id])
@@ -186,15 +330,15 @@ model PurchaseItem {
   createdAt   DateTime @default(now())
   expiryDate  DateTime
   batchNumber String
+
   product     Product  @relation(fields: [productId], references: [id])
   batch       Batch?   @relation(fields: [batchId], references: [id])
   purchase    Purchase @relation(fields: [purchaseId], references: [id])
 }
 
-enum PurchaseStatus {
-  DRAFT
-  APPROVED
-}
+// =========================
+// Users, roles and access
+// =========================
 
 model User {
   id                      Int                      @id @default(autoincrement())
@@ -202,7 +346,6 @@ model User {
   email                   String                   @unique
   password                String
   phone                   String                   @unique
-  address                 String?
   isActive                Boolean                  @default(true)
   isEmailVerified         Boolean                  @default(false)
   isPhoneVerified         Boolean                  @default(false)
@@ -210,6 +353,7 @@ model User {
   updatedAt               DateTime                 @updatedAt
   roleId                  Int
   role                    Role                     @relation(fields: [roleId], references: [id])
+
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
   buyerSales              Sales[]                  @relation("SalesBuyer")
@@ -220,44 +364,23 @@ model User {
   roleChangesMade         UserRoleHistory[]        @relation("RoleHistoryChangedBy")
   stockRequestsCreated    StockRequest[]           @relation("StockRequestCreator")
   stockRequestsProcessed  StockRequest[]           @relation("StockRequestProcessor")
-  orderEvents OrderEvent[] @relation("OrderEventActor")
-  orders Order[]
-  cart Cart?
-  addressDetails UserAddress?
-  deliveryTrips DeliveryTrip[] @relation("DeliveryTripDriver")
+  stockMovementsCreated   StockMovement[]         @relation("StockMovementCreator")
+
+  addresses               UserAddress[]
+  cart                    Cart?
+  orders                  Order[]
+  orderEvents             OrderEvent[]             @relation("OrderEventActor")
+  preparedOrders          Order[]                  @relation("OrderPreparer")
+  drivenTrips             DeliveryTrip[]           @relation("DeliveryTripDriver")
+  createdTrips            DeliveryTrip[]           @relation("DeliveryTripCreator")
+  inspectedAllocations    OrderItemAllocation[]    @relation("AllocationInspector")
+  confirmedDeliveries     Delivery[]               @relation("DeliveryConfirmer")
+  receivedReturns         Delivery[]               @relation("DeliveryReturnReceiver")
+  notifications           Notification[]
+
   @@index([roleId])
-  @@map("Customer")
 }
 
-
-model UserAddress {
-  id             Int         @id @default(autoincrement())
-  userId         Int         @unique
-
-  type           AddressType @default(HOME)
-
-  governorate    String
-  city           String
-  district       String
-  street         String
-  buildingNumber String
-  floor          String?
-  apartment      String?
-  landmark       String?
-
-  latitude       Decimal     @db.Decimal(10, 7)
-  longitude      Decimal     @db.Decimal(10, 7)
-
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
-orders Order[]
-  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-}
-enum AddressType {
-  HOME
-  WORK
-  OTHER
-}
 model Role {
   id               Int               @id @default(autoincrement())
   name             String            @unique
@@ -320,12 +443,14 @@ model UserBranch {
   branchId  Int
   startedAt DateTime  @default(now())
   endedAt   DateTime?
+  isOnDuty  Boolean   @default(false)
   createdAt DateTime  @default(now())
   user      User      @relation(fields: [userId], references: [id])
   branch    Branch    @relation(fields: [branchId], references: [id])
 
   @@index([userId])
   @@index([branchId])
+  @@index([branchId, isOnDuty, endedAt])
 }
 
 model UserRoleHistory {
@@ -336,10 +461,10 @@ model UserRoleHistory {
   changedById Int?
   changedAt   DateTime @default(now())
 
-  user      User  @relation("RoleHistoryUser", fields: [userId], references: [id])
-  oldRole   Role  @relation("OldRole", fields: [oldRoleId], references: [id])
-  newRole   Role  @relation("NewRole", fields: [newRoleId], references: [id])
-  changedBy User? @relation("RoleHistoryChangedBy", fields: [changedById], references: [id])
+  user        User  @relation("RoleHistoryUser", fields: [userId], references: [id])
+  oldRole     Role  @relation("OldRole", fields: [oldRoleId], references: [id])
+  newRole     Role  @relation("NewRole", fields: [newRoleId], references: [id])
+  changedBy   User? @relation("RoleHistoryChangedBy", fields: [changedById], references: [id])
 
   @@index([userId])
   @@index([oldRoleId])
@@ -354,7 +479,7 @@ model EmailVerificationToken {
   expiresAt DateTime
   createdAt DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
@@ -366,30 +491,41 @@ model PasswordResetToken {
   expiresAt DateTime
   createdAt DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
 
+// =========================
+// Sales and returns
+// =========================
+
 model Sales {
-  id            Int           @id @default(autoincrement())
-  userId        Int?          @map("customerId")
-  createdById   Int?
-  branchId      Int
-  invoiceNumber String        @unique
-  status        SalesStatus   @default(COMPLETED)
-  totalAmount   Decimal       @default(0) @db.Decimal(12, 2)
-  subTotal      Decimal       @default(0) @db.Decimal(12, 2)
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  items         SalesItem[]
-  returns       SalesReturn[]
-  branch        Branch        @relation(fields: [branchId], references: [id])
-  buyer         User?         @relation("SalesBuyer", fields: [userId], references: [id])
-  createdBy     User?         @relation("SalesCreatedBy", fields: [createdById], references: [id])
+  id             Int           @id @default(autoincrement())
+  userId         Int?          @map("customerId")
+  createdById    Int?
+  branchId       Int
+  orderId        Int?          @unique
+  invoiceNumber  String        @unique
+  status         SalesStatus   @default(COMPLETED)
+  totalAmount    Decimal       @default(0) @db.Decimal(12, 2)
+  subTotal       Decimal       @default(0) @db.Decimal(12, 2)
+  deliveryFee    Decimal       @default(0) @db.Decimal(12, 2)
+  discountAmount Decimal       @default(0) @db.Decimal(12, 2)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items          SalesItem[]
+  returns        SalesReturn[]
+  stockMovements StockMovement[]
+  branch         Branch        @relation(fields: [branchId], references: [id])
+  buyer          User?         @relation("SalesBuyer", fields: [userId], references: [id])
+  createdBy      User?         @relation("SalesCreatedBy", fields: [createdById], references: [id])
+  order          Order?        @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   @@index([userId])
   @@index([createdById])
+  @@index([branchId, createdAt])
 }
 
 model SalesItem {
@@ -400,6 +536,7 @@ model SalesItem {
   unitPrice   Decimal           @db.Decimal(10, 2)
   batchId     Int
   createdAt   DateTime          @default(now())
+
   product     Product           @relation(fields: [productId], references: [id])
   sales       Sales             @relation(fields: [salesId], references: [id])
   batch       Batch             @relation(fields: [batchId], references: [id])
@@ -416,6 +553,7 @@ model SalesReturn {
   returnNumber String            @unique
   totalAmount  Decimal           @default(0) @db.Decimal(12, 2)
   createdAt    DateTime          @default(now())
+
   sales        Sales             @relation(fields: [salesId], references: [id])
   items        SalesReturnItem[]
 
@@ -429,6 +567,7 @@ model SalesReturnItem {
   quantity      Int
   unitPrice     Decimal     @db.Decimal(10, 2)
   createdAt     DateTime    @default(now())
+
   salesReturn   SalesReturn @relation(fields: [salesReturnId], references: [id])
   salesItem     SalesItem   @relation(fields: [salesItemId], references: [id])
 
@@ -436,101 +575,108 @@ model SalesReturnItem {
   @@index([salesItemId])
 }
 
-enum SalesStatus {
-  COMPLETED
-  CANCELLED
-}
+// =========================
+// Delivery coverage and addresses
+// =========================
+
 model DeliveryZone {
-  id               Int      @id @default(autoincrement())
+  id          Int              @id @default(autoincrement())
+  governorate String
+  city        String
+  name        String
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
 
-  governorate      String
-  city             String
-  name             String
-
-  centerLatitude   Decimal? @db.Decimal(10, 7)
-  centerLongitude  Decimal? @db.Decimal(10, 7)
-  radiusKm         Decimal? @db.Decimal(10, 2)
-
-  isActive         Boolean  @default(true)
-
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
-
-  branchRates      BranchZoneRate[]
+  addresses   UserAddress[]
+  branchRates BranchZoneRate[]
 
   @@unique([governorate, city, name])
   @@index([governorate, city])
 }
+
+model UserAddress {
+  id             Int         @id @default(autoincrement())
+  userId         Int
+  zoneId         Int
+  label          AddressType @default(HOME)
+  street         String
+  buildingNumber String
+  floor          String?
+  apartment      String?
+  landmark       String?
+  latitude       Decimal     @db.Decimal(10, 7)
+  longitude      Decimal     @db.Decimal(10, 7)
+  isPrimary      Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zone           DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([zoneId])
+}
+
 model BranchZoneRate {
-  id                Int          @id @default(autoincrement())
+  id           Int          @id @default(autoincrement())
+  branchId     Int
+  zoneId       Int
+  service      DeliveryType
+  fee          Decimal      @db.Decimal(10, 2)
+  minMinutes   Int?
+  maxMinutes   Int?
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
-  branchId          Int
-  zoneId            Int
+  branch       Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  zone         DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
 
-  deliveryFee       Decimal      @db.Decimal(10, 2)
-  estimatedMinutes  Int
-  minOrderAmount    Decimal?     @db.Decimal(10, 2)
-  maxOrderAmount    Decimal?     @db.Decimal(10, 2)
-
-  isActive          Boolean      @default(true)
-
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
-
-  branch            Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  zone              DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
-
-  @@unique([branchId, zoneId])
+  @@unique([branchId, zoneId, service])
   @@index([zoneId, isActive])
   @@index([branchId, isActive])
 }
-enum WeekDay {
-  SATURDAY
-  SUNDAY
-  MONDAY
-  TUESDAY
-  WEDNESDAY
-  THURSDAY
-  FRIDAY
-}
 
 model BranchSchedule {
-  id          Int      @id @default(autoincrement())
+  id              Int       @id @default(autoincrement())
+  branchId        Int
+  dayOfWeek       Int?
+  date            DateTime? @db.Date
+  opensAtMinutes  Int?
+  closesAtMinutes Int?
+  isClosed        Boolean   @default(false)
+  note            String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  branchId    Int
-  dayOfWeek   WeekDay
+  branch          Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
 
-  startMinute Int
-  endMinute   Int
-
-  isClosed    Boolean  @default(false)
-
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  branch      Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-
-  @@unique([branchId, dayOfWeek, startMinute])
   @@index([branchId, dayOfWeek])
+  @@index([branchId, date])
 }
+
+// =========================
+// Cart
+// =========================
+
 model Cart {
   id        Int      @id @default(autoincrement())
-
   userId    Int      @unique
-
+  branchId  Int
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
   items     CartItem[]
 }
+
 model CartItem {
   id        Int      @id @default(autoincrement())
-
   cartId    Int
   productId Int
   quantity  Int
-
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -540,217 +686,219 @@ model CartItem {
   @@unique([cartId, productId])
   @@index([productId])
 }
-enum OrderStatus {
-  PENDING
-  PREPARING
-  READY_FOR_DELIVERY
-  OUT_FOR_DELIVERY
-  CANCELLATION_REQUESTED
-  RETURNING
-  DELIVERED
-  CANCELLED
-}
 
-enum DeliveryType {
-  STANDARD
-  EXPRESS
-  SUPER_EXPRESS
-  SCHEDULED
-}
+// =========================
+// Orders and reservations
+// =========================
 
-enum PaymentMethod {
-  CASH_ON_DELIVERY
-}
 model Order {
-  id                Int           @id @default(autoincrement())
-  orderNumber       String        @unique
+  id                    Int                     @id @default(autoincrement())
+  orderNumber           String                  @unique
+  userId                Int
+  branchId              Int
+  status                OrderStatus             @default(PENDING)
+  service               DeliveryType
+  paymentMethod         PaymentMethod           @default(CASH_ON_DELIVERY)
+  paymentStatus         PaymentStatus            @default(PENDING)
 
-  userId            Int
-  branchId          Int
-  userAddressId     Int?
+  subtotal              Decimal                 @db.Decimal(12, 2)
+  deliveryFee           Decimal                 @db.Decimal(12, 2)
+  discountAmount        Decimal                 @default(0) @db.Decimal(12, 2)
+  totalAmount           Decimal                 @db.Decimal(12, 2)
 
-  status            OrderStatus   @default(PENDING)
-  deliveryType      DeliveryType
-  paymentMethod     PaymentMethod @default(CASH_ON_DELIVERY)
+  estimatedMinMinutes   Int?
+  estimatedMaxMinutes   Int?
+  scheduledStartAt      DateTime?
+  scheduledEndAt        DateTime?
+  prepareFromAt         DateTime
+  prepareByAt           DateTime
 
-  idempotencyKey    String
+  recipientName         String
+  recipientPhone        String
+  addressSnapshot       Json
 
-  // Price snapshot
-  subtotal          Decimal       @db.Decimal(10, 2)
-  deliveryFee       Decimal       @db.Decimal(10, 2)
-  totalAmount       Decimal       @db.Decimal(10, 2)
+  preparedById          Int?
+  placedAt              DateTime                @default(now())
+  preparingAt           DateTime?
+  readyAt               DateTime?
+  outForDeliveryAt      DateTime?
+  deliveredAt           DateTime?
+  cancelledAt           DateTime?
+  cancellationReason    OrderCancellationReason?
+  customerNotes         String?
 
-  // Delivery address snapshot
-  governorate       String
-  city              String
-  district          String
-  street            String
-  buildingNumber    String
-  floor             String?
-  apartment         String?
-  landmark          String?
-  latitude          Decimal       @db.Decimal(10, 7)
-  longitude         Decimal       @db.Decimal(10, 7)
+  idempotencyKey        String
+  requestHash           String
 
-  // Scheduled delivery window
-  scheduledStart    DateTime?
-  scheduledEnd      DateTime?
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
 
-  customerNotes     String?
-
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
-  deliveredAt       DateTime?
-  cancelledAt       DateTime?
-
-  user              User          @relation(fields: [userId], references: [id], onDelete: Restrict)
-  branch            Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  userAddress       UserAddress?  @relation(fields: [userAddressId], references: [id], onDelete: SetNull)
-
-  items             OrderItem[]
-  events            OrderEvent[]
-  delivery          Delivery?
+  user                  User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  branch                Branch                  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  preparedBy            User?                   @relation("OrderPreparer", fields: [preparedById], references: [id], onDelete: SetNull)
+  items                 OrderItem[]
+  events                OrderEvent[]
+  delivery              Delivery?
+  sale                  Sales?
+  notifications         Notification[]
 
   @@unique([userId, idempotencyKey])
   @@index([branchId, status, createdAt])
   @@index([userId, createdAt])
-  @@index([status, createdAt])
-  @@index([deliveryType, status])
-  @@index([scheduledStart, scheduledEnd])
-  @@index([userAddressId])
+  @@index([status, prepareByAt])
+  @@index([branchId, scheduledStartAt])
+  @@index([service, status])
 }
+
 model OrderItem {
-  id          Int      @id @default(autoincrement())
+  id                 Int      @id @default(autoincrement())
+  orderId            Int
+  productId          Int
+  productNameSnapshot String
+  quantity           Int
+  unitPrice          Decimal  @db.Decimal(12, 2)
+  totalPrice         Decimal  @db.Decimal(12, 2)
+  createdAt          DateTime @default(now())
 
-  orderId     Int
-  productId   Int
-
-  quantity    Int
-  unitPrice   Decimal  @db.Decimal(10, 2)
-  totalPrice  Decimal  @db.Decimal(10, 2)
-
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  order       Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
-
-  allocations OrderItemAllocation[]
+  order              Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product            Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  allocations        OrderItemAllocation[]
 
   @@unique([orderId, productId])
   @@index([productId])
 }
+
 model OrderItemAllocation {
-  id          Int      @id @default(autoincrement())
+  id               Int              @id @default(autoincrement())
+  orderItemId      Int
+  inventoryId      Int
+  quantity         Int
+  status           AllocationStatus @default(RESERVED)
+  reservedAt       DateTime         @default(now())
+  releasedAt       DateTime?
+  consumedAt       DateTime?
+  damagedQuantity  Int              @default(0)
+  inspectedAt      DateTime?
+  inspectedById    Int?
+  inspectionNotes  String?
 
-  orderItemId Int
-  inventoryId Int
-  quantity    Int
-
-  createdAt   DateTime @default(now())
-
-  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
-  inventory   Inventory @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
+  orderItem        OrderItem        @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  inventory        Inventory        @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
+  inspectedBy      User?            @relation("AllocationInspector", fields: [inspectedById], references: [id], onDelete: SetNull)
+  events           OrderEvent[]
 
   @@unique([orderItemId, inventoryId])
   @@index([inventoryId])
+  @@index([orderItemId])
+  @@index([status])
 }
-enum OrderEventType {
-  ORDER_CREATED
-  STATUS_CHANGED
-  CANCELLATION_REQUESTED
-  CANCELLATION_APPROVED
-  CANCELLATION_REJECTED
-  DRIVER_ASSIGNED
-  DRIVER_CHANGED
-  DELIVERY_PICKED_UP
-  DELIVERY_ATTEMPT_FAILED
-  DELIVERY_CONFIRMED
-  RETURN_INITIATED
-  RETURN_COMPLETED
-  MANUAL_OTP_OVERRIDE
-}
+
 model OrderEvent {
-  id            Int            @id @default(autoincrement())
-  orderId       Int
-  performedById Int?
+  id           Int            @id @default(autoincrement())
+  orderId      Int
+  allocationId Int?
+  actorId      Int?
+  type         OrderEventType
+  fromValue    String?
+  toValue      String?
+  reason       String?
+  createdAt    DateTime       @default(now())
 
-  eventType     OrderEventType
-  fromStatus    OrderStatus?
-  toStatus      OrderStatus?
-
-  description   String?
-  metadata      Json?
-
-  createdAt     DateTime       @default(now())
-
-  order         Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  performedBy   User?          @relation("OrderEventActor", fields: [performedById], references: [id], onDelete: SetNull)
+  order        Order                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  allocation   OrderItemAllocation?   @relation(fields: [allocationId], references: [id], onDelete: Restrict)
+  actor        User?                  @relation("OrderEventActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([orderId, createdAt])
-  @@index([performedById])
-  @@index([eventType, createdAt])
+  @@index([actorId])
+  @@index([allocationId])
+  @@index([type, createdAt])
 }
-enum DeliveryTripStatus {
-  PLANNED
-  IN_PROGRESS
-  RETURNING
-  COMPLETED
-  CANCELLED
-}
+
+// =========================
+// Delivery trips and deliveries
+// =========================
+
 model DeliveryTrip {
   id          Int                @id @default(autoincrement())
   branchId    Int
   driverId    Int
-
+  createdById Int
   status      DeliveryTripStatus @default(PLANNED)
-
   startedAt   DateTime?
   completedAt DateTime?
-  cancelledAt DateTime?
-
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 
   branch      Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
   driver      User               @relation("DeliveryTripDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  createdBy   User               @relation("DeliveryTripCreator", fields: [createdById], references: [id], onDelete: Restrict)
   deliveries  Delivery[]
 
   @@index([branchId, status, createdAt])
   @@index([driverId, status])
 }
-enum DeliveryStatus {
-  WAITING_DRIVER
-  ASSIGNED
-  PICKED_UP
-  DELIVERED
-  FAILED
-  RETURNED
-  CANCELLED
-}
+
 model Delivery {
-  id             Int            @id @default(autoincrement())
-  orderId        Int            @unique
-  tripId         Int?
+  id                    Int                    @id @default(autoincrement())
+  orderId               Int                    @unique
+  tripId                Int?
+  stopOrder             Int?
+  status                DeliveryStatus         @default(WAITING_DRIVER)
 
-  status         DeliveryStatus @default(WAITING_DRIVER)
+  pickedUpAt            DateTime?
+  completedAt           DateTime?
 
-  assignedAt     DateTime?
-  pickedUpAt     DateTime?
-  deliveredAt    DateTime?
-  failedAt       DateTime?
-  returnedAt     DateTime?
-  cancelledAt    DateTime?
+  otpHash               String?
+  otpExpiresAt          DateTime?
+  otpAttempts           Int                    @default(0)
+  otpVerifiedAt         DateTime?
 
-  failureReason  String?
-  returnReason   String?
+  confirmationMethod    ConfirmationMethod?
+  confirmedById         Int?
+  manualReason          String?
+  confirmedAt           DateTime?
+  cashCollectedAmount   Decimal?               @db.Decimal(12, 2)
+  cashCollectedAt       DateTime?
 
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  failureReason         DeliveryFailureReason?
+  failureNotes          String?
+  failedAt              DateTime?
 
-  order          Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  trip           DeliveryTrip?  @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  returnedAt            DateTime?
+  returnReceivedById    Int?
 
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+
+  order                 Order                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  trip                  DeliveryTrip?          @relation(fields: [tripId], references: [id], onDelete: Restrict)
+  confirmedBy           User?                  @relation("DeliveryConfirmer", fields: [confirmedById], references: [id], onDelete: SetNull)
+  returnReceivedBy      User?                  @relation("DeliveryReturnReceiver", fields: [returnReceivedById], references: [id], onDelete: SetNull)
+
+  @@unique([tripId, stopOrder])
   @@index([tripId, status])
   @@index([status, createdAt])
+}
+
+// =========================
+// In-app notifications
+// =========================
+
+model Notification {
+  id              Int      @id @default(autoincrement())
+  userId          Int
+  orderId         Int?
+  title           String
+  body            String
+  type            String
+  isRead          Boolean  @default(false)
+  dedupeKey       String?
+  externalSentAt  DateTime?
+  createdAt       DateTime @default(now())
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order           Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([dedupeKey, createdAt])
 }
