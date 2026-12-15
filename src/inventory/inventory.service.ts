@@ -22,12 +22,17 @@ export class InventoryService {
     return fromZonedTime(`${date}T00:00:00`, 'Africa/Cairo');
   }
 
+  private validatePositiveQuantity(quantity: number) {
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      throw new BadRequestException('Quantity must be a positive safe integer');
+    }
+  }
+
   async checkIfBranchIdAndBatchIdExist(
     tx: Prisma.TransactionClient,
     branchId: number,
     batchId: number,
   ) {
-    // 1. Check branch
     const branch = await tx.branch.findUnique({
       where: { id: branchId },
     });
@@ -36,7 +41,6 @@ export class InventoryService {
       throw new NotFoundException('Branch not found or inactive');
     }
 
-    // 2. Check batch and its product
     const batch = await tx.batch.findUnique({
       where: { id: batchId },
       include: {
@@ -54,7 +58,6 @@ export class InventoryService {
       );
     }
 
-    // 3. Check if product is registered in this branch
     const branchProduct = await tx.branchProduct.findUnique({
       where: {
         branchId_productId: {
@@ -65,9 +68,7 @@ export class InventoryService {
     });
 
     if (!branchProduct || !branchProduct.isAvailable) {
-      throw new BadRequestException(
-        'Product is not available in this branch',
-      );
+      throw new BadRequestException('Product is not available in this branch');
     }
   }
 
@@ -76,7 +77,7 @@ export class InventoryService {
     branchId: number,
     batchId: number,
   ) {
-    const checkInventory = await tx.inventory.findUnique({
+    const inventory = await tx.inventory.findUnique({
       where: {
         branchId_batchId: {
           branchId,
@@ -85,11 +86,7 @@ export class InventoryService {
       },
     });
 
-    if (!checkInventory) {
-      return 0;
-    }
-
-    return checkInventory.quantity;
+    return inventory?.quantity ?? 0;
   }
 
   async stockIn(data: StockInDto) {
@@ -98,9 +95,7 @@ export class InventoryService {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         return await this.prisma.$transaction(
-          async (tx) => {
-            return this.stockInWithTransaction(tx, data);
-          },
+          async (tx) => this.stockInWithTransaction(tx, data),
           {
             isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
           },
@@ -120,72 +115,12 @@ export class InventoryService {
   }
 
   async stockOut(data: StockOutDto) {
-    const { branchId, batchId, quantity } = data;
-
-    await this.checkIfBranchIdAndBatchIdExist(this.prisma, branchId, batchId);
-
     const maxAttempts = 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         return await this.prisma.$transaction(
-          async (tx) => {
-            const existingInventory = await tx.inventory.findUnique({
-              where: {
-                branchId_batchId: {
-                  branchId,
-                  batchId,
-                },
-              },
-            });
-
-            if (!existingInventory) {
-              throw new NotFoundException('Inventory record not found');
-            }
-
-            const updateResult = await tx.inventory.updateMany({
-              where: {
-                branchId,
-                batchId,
-                quantity: {
-                  gte: quantity,
-                },
-              },
-              data: {
-                quantity: {
-                  decrement: quantity,
-                },
-              },
-            });
-
-            if (updateResult.count === 0) {
-              throw new BadRequestException('Insufficient stock');
-            }
-
-            const updatedInventory = await tx.inventory.findUniqueOrThrow({
-              where: {
-                branchId_batchId: {
-                  branchId,
-                  batchId,
-                },
-              },
-            });
-
-            const movement = await tx.stockMovement.create({
-              data: {
-                inventoryId: updatedInventory.id,
-                type: StockMovementType.STOCK_OUT,
-                quantity,
-                quantityBefore: existingInventory.quantity,
-                quantityAfter: updatedInventory.quantity,
-              },
-            });
-
-            return {
-              updatedInventory,
-              movement,
-            };
-          },
+          async (tx) => this.stockOutWithTransaction(tx, data),
           {
             isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
           },
@@ -210,51 +145,53 @@ export class InventoryService {
     branchId: number,
     quantity: number,
   ) {
-    const existingInventory = await tx.inventory.findUnique({
-      where: {
-        branchId_batchId: {
-          branchId,
-          batchId,
-        },
-      },
-    });
+    this.validatePositiveQuantity(quantity);
 
-    if (!existingInventory) {
-      throw new NotFoundException('Inventory record not found');
+    const updatedInventory = await tx.$queryRaw<
+      {
+        id: number;
+        branchId: number;
+        batchId: number;
+        quantity: number;
+        reservedQuantity: number;
+      }[]
+    >`
+      UPDATE "Inventory"
+      SET "quantity" = "quantity" - ${quantity}
+      WHERE "branchId" = ${branchId}
+        AND "batchId" = ${batchId}
+        AND ("quantity" - "reservedQuantity") >= ${quantity}
+      RETURNING
+        "id",
+        "branchId",
+        "batchId",
+        "quantity",
+        "reservedQuantity";
+    `;
+
+    if (updatedInventory.length === 0) {
+      const inventory = await tx.inventory.findUnique({
+        where: {
+          branchId_batchId: {
+            branchId,
+            batchId,
+          },
+        },
+      });
+
+      if (!inventory) {
+        throw new NotFoundException('Inventory record not found');
+      }
+
+      throw new BadRequestException('Insufficient available stock');
     }
 
-    const updateResult = await tx.inventory.updateMany({
-      where: {
-        branchId,
-        batchId,
-        quantity: {
-          gte: quantity,
-        },
-      },
-      data: {
-        quantity: {
-          decrement: quantity,
-        },
-      },
-    });
-
-    if (updateResult.count === 0) {
-      throw new BadRequestException('Insufficient stock');
-    }
-
-    const updatedInventory = await tx.inventory.findUniqueOrThrow({
-      where: {
-        branchId_batchId: {
-          branchId,
-          batchId,
-        },
-      },
-    });
+    const inventory = updatedInventory[0];
 
     return {
-      inventory: updatedInventory,
-      quantityBefore: existingInventory.quantity,
-      quantityAfter: updatedInventory.quantity,
+      inventory,
+      quantityBefore: inventory.quantity + quantity,
+      quantityAfter: inventory.quantity,
     };
   }
 
@@ -264,6 +201,8 @@ export class InventoryService {
     branchId: number,
     quantity: number,
   ) {
+    this.validatePositiveQuantity(quantity);
+
     const inventory = await tx.inventory.upsert({
       where: {
         branchId_batchId: {
@@ -292,24 +231,13 @@ export class InventoryService {
     batchId: number,
     quantity: number,
   ) {
+    this.validatePositiveQuantity(quantity);
+
     if (sourceBranchId === destinationBranchId) {
       throw new BadRequestException(
         'Source and destination branches must be different',
       );
     }
-
-    // Validate source and destination branches
-    await this.checkIfBranchIdAndBatchIdExist(
-      this.prisma,
-      sourceBranchId,
-      batchId,
-    );
-
-    await this.checkIfBranchIdAndBatchIdExist(
-      this.prisma,
-      destinationBranchId,
-      batchId,
-    );
 
     const maxAttempts = 3;
 
@@ -317,6 +245,18 @@ export class InventoryService {
       try {
         return await this.prisma.$transaction(
           async (tx) => {
+            await this.checkIfBranchIdAndBatchIdExist(
+              tx,
+              sourceBranchId,
+              batchId,
+            );
+
+            await this.checkIfBranchIdAndBatchIdExist(
+              tx,
+              destinationBranchId,
+              batchId,
+            );
+
             const deductFromInventory = await this.deductQuantityFromInventory(
               tx,
               batchId,
@@ -389,12 +329,12 @@ export class InventoryService {
     filters: FilterStockMovementsDto,
     allowedBranchIds?: number[],
   ) {
-    if (filters.startDate && filters.endDate) {
-      if (filters.startDate > filters.endDate) {
-        throw new BadRequestException(
-          'Start date cannot be after end date',
-        );
-      }
+    if (
+      filters.startDate &&
+      filters.endDate &&
+      filters.startDate > filters.endDate
+    ) {
+      throw new BadRequestException('Start date cannot be after end date');
     }
 
     const where: Prisma.StockMovementWhereInput = {};
@@ -496,6 +436,8 @@ export class InventoryService {
   async stockInWithTransaction(tx: Prisma.TransactionClient, data: StockInDto) {
     const { branchId, batchId, quantity } = data;
 
+    this.validatePositiveQuantity(quantity);
+
     await this.checkIfBranchIdAndBatchIdExist(tx, branchId, batchId);
 
     const beforeQuantity = await this.checkExistingInventoryQuantity(
@@ -528,7 +470,7 @@ export class InventoryService {
         inventoryId: inventory.id,
         type: StockMovementType.STOCK_IN,
         quantityBefore: beforeQuantity,
-        quantityAfter: beforeQuantity + quantity,
+        quantityAfter: inventory.quantity,
         quantity,
       },
     });
@@ -547,59 +489,25 @@ export class InventoryService {
 
     await this.checkIfBranchIdAndBatchIdExist(tx, branchId, batchId);
 
-    const existingInventory = await tx.inventory.findUnique({
-      where: {
-        branchId_batchId: {
-          branchId,
-          batchId,
-        },
-      },
-    });
-
-    if (!existingInventory) {
-      throw new NotFoundException('Inventory record not found');
-    }
-
-    const updateResult = await tx.inventory.updateMany({
-      where: {
-        branchId,
-        batchId,
-        quantity: {
-          gte: quantity,
-        },
-      },
-      data: {
-        quantity: {
-          decrement: quantity,
-        },
-      },
-    });
-
-    if (updateResult.count === 0) {
-      throw new BadRequestException('Insufficient stock');
-    }
-
-    const updatedInventory = await tx.inventory.findUniqueOrThrow({
-      where: {
-        branchId_batchId: {
-          branchId,
-          batchId,
-        },
-      },
-    });
+    const deduction = await this.deductQuantityFromInventory(
+      tx,
+      batchId,
+      branchId,
+      quantity,
+    );
 
     const movement = await tx.stockMovement.create({
       data: {
-        inventoryId: updatedInventory.id,
+        inventoryId: deduction.inventory.id,
         type: StockMovementType.STOCK_OUT,
         quantity,
-        quantityBefore: existingInventory.quantity,
-        quantityAfter: updatedInventory.quantity,
+        quantityBefore: deduction.quantityBefore,
+        quantityAfter: deduction.quantityAfter,
       },
     });
 
     return {
-      updatedInventory,
+      updatedInventory: deduction.inventory,
       movement,
     };
   }
