@@ -38,6 +38,7 @@ model Branch {
   sales         Sales[]
   userBranches  UserBranch[]
   stockRequests StockRequest[]
+  zoneRates BranchZoneRate[]
 }
 
 model BranchProduct {
@@ -429,4 +430,48 @@ model SalesReturnItem {
 enum SalesStatus {
   COMPLETED
   CANCELLED
+}
+model DeliveryZone {
+  id               Int      @id @default(autoincrement())
+
+  governorate      String
+  city             String
+  name             String
+
+  centerLatitude   Decimal? @db.Decimal(10, 7)
+  centerLongitude  Decimal? @db.Decimal(10, 7)
+  radiusKm         Decimal? @db.Decimal(10, 2)
+
+  isActive         Boolean  @default(true)
+
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  branchRates      BranchZoneRate[]
+
+  @@unique([governorate, city, name])
+  @@index([governorate, city])
+}
+model BranchZoneRate {
+  id                Int          @id @default(autoincrement())
+
+  branchId          Int
+  zoneId            Int
+
+  deliveryFee       Decimal      @db.Decimal(10, 2)
+  estimatedMinutes  Int
+  minOrderAmount    Decimal?     @db.Decimal(10, 2)
+  maxOrderAmount    Decimal?     @db.Decimal(10, 2)
+
+  isActive          Boolean      @default(true)
+
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  branch            Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  zone              DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, zoneId])
+  @@index([zoneId, isActive])
+  @@index([branchId, isActive])
 }
