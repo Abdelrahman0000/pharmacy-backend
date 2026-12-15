@@ -41,6 +41,7 @@ model Branch {
   stockRequests StockRequest[]
   zoneRates BranchZoneRate[]
   schedules BranchSchedule[]
+  orders Order[]
 }
 
 model BranchProduct {
@@ -217,6 +218,7 @@ model User {
   roleChangesMade         UserRoleHistory[]        @relation("RoleHistoryChangedBy")
   stockRequestsCreated    StockRequest[]           @relation("StockRequestCreator")
   stockRequestsProcessed  StockRequest[]           @relation("StockRequestProcessor")
+  orders Order[]
   cart Cart?
   addressDetails UserAddress?
   @@index([roleId])
@@ -532,5 +534,103 @@ model CartItem {
   product   Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@unique([cartId, productId])
+  @@index([productId])
+}
+enum OrderStatus {
+  PENDING
+  PREPARING
+  READY_FOR_DELIVERY
+  OUT_FOR_DELIVERY
+  CANCELLATION_REQUESTED
+  RETURNING
+  DELIVERED
+  CANCELLED
+}
+
+enum DeliveryType {
+  STANDARD
+  EXPRESS
+  SUPER_EXPRESS
+  SCHEDULED
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+}
+model Order {
+  id                Int           @id @default(autoincrement())
+
+  orderNumber       String        @unique
+
+  userId            Int
+  branchId          Int
+
+  status            OrderStatus  @default(PENDING)
+  deliveryType      DeliveryType
+  paymentMethod     PaymentMethod @default(CASH_ON_DELIVERY)
+
+  idempotencyKey    String
+
+  // Price snapshot
+  subtotal          Decimal       @db.Decimal(10, 2)
+  deliveryFee       Decimal       @db.Decimal(10, 2)
+  totalAmount       Decimal       @db.Decimal(10, 2)
+
+  // Delivery address snapshot
+  governorate       String
+  city              String
+  district          String
+  street            String
+  buildingNumber    String
+  floor             String?
+  apartment         String?
+  landmark          String?
+  latitude          Decimal       @db.Decimal(10, 7)
+  longitude         Decimal       @db.Decimal(10, 7)
+
+  // Scheduled delivery window
+  scheduledStart    DateTime?
+  scheduledEnd      DateTime?
+
+  customerNotes     String?
+
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  deliveredAt       DateTime?
+  cancelledAt       DateTime?
+
+  user              User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  branch            Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  items             OrderItem[]
+  events            OrderEvent[]
+  delivery          Delivery?
+
+  @@unique([userId, idempotencyKey])
+  @@index([branchId, status, createdAt])
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([deliveryType, status])
+  @@index([scheduledStart, scheduledEnd])
+}
+model OrderItem {
+  id          Int      @id @default(autoincrement())
+
+  orderId     Int
+  productId   Int
+
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  totalPrice  Decimal  @db.Decimal(10, 2)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  allocations OrderItemAllocation[]
+
+  @@unique([orderId, productId])
   @@index([productId])
 }
