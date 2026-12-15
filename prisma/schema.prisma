@@ -25,6 +25,7 @@ model Product {
   salesItems       SalesItem[]
   stockRequests    StockRequest[]
   cartItems CartItem[]
+  orderItems OrderItem[]
 }
 
 model Branch {
@@ -42,6 +43,7 @@ model Branch {
   zoneRates BranchZoneRate[]
   schedules BranchSchedule[]
   orders Order[]
+  deliveryTrips DeliveryTrip[]
 }
 
 model BranchProduct {
@@ -80,7 +82,7 @@ model Inventory {
   branch         Branch          @relation(fields: [branchId], references: [id])
   reservedQuantity Int @default(0)
   stockMovements StockMovement[]
-
+allocations OrderItemAllocation[]
   @@unique([branchId, batchId])
   @@index([batchId])
 }
@@ -218,9 +220,11 @@ model User {
   roleChangesMade         UserRoleHistory[]        @relation("RoleHistoryChangedBy")
   stockRequestsCreated    StockRequest[]           @relation("StockRequestCreator")
   stockRequestsProcessed  StockRequest[]           @relation("StockRequestProcessor")
+  orderEvents OrderEvent[] @relation("OrderEventActor")
   orders Order[]
   cart Cart?
   addressDetails UserAddress?
+  deliveryTrips DeliveryTrip[] @relation("DeliveryTripDriver")
   @@index([roleId])
   @@map("Customer")
 }
@@ -246,7 +250,7 @@ model UserAddress {
 
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
-
+orders Order[]
   user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 enum AddressType {
@@ -559,13 +563,13 @@ enum PaymentMethod {
 }
 model Order {
   id                Int           @id @default(autoincrement())
-
   orderNumber       String        @unique
 
   userId            Int
   branchId          Int
+  userAddressId     Int?
 
-  status            OrderStatus  @default(PENDING)
+  status            OrderStatus   @default(PENDING)
   deliveryType      DeliveryType
   paymentMethod     PaymentMethod @default(CASH_ON_DELIVERY)
 
@@ -601,6 +605,7 @@ model Order {
 
   user              User          @relation(fields: [userId], references: [id], onDelete: Restrict)
   branch            Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  userAddress       UserAddress?  @relation(fields: [userAddressId], references: [id], onDelete: SetNull)
 
   items             OrderItem[]
   events            OrderEvent[]
@@ -612,6 +617,7 @@ model Order {
   @@index([status, createdAt])
   @@index([deliveryType, status])
   @@index([scheduledStart, scheduledEnd])
+  @@index([userAddressId])
 }
 model OrderItem {
   id          Int      @id @default(autoincrement())
@@ -633,4 +639,118 @@ model OrderItem {
 
   @@unique([orderId, productId])
   @@index([productId])
+}
+model OrderItemAllocation {
+  id          Int      @id @default(autoincrement())
+
+  orderItemId Int
+  inventoryId Int
+  quantity    Int
+
+  createdAt   DateTime @default(now())
+
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  inventory   Inventory @relation(fields: [inventoryId], references: [id], onDelete: Restrict)
+
+  @@unique([orderItemId, inventoryId])
+  @@index([inventoryId])
+}
+enum OrderEventType {
+  ORDER_CREATED
+  STATUS_CHANGED
+  CANCELLATION_REQUESTED
+  CANCELLATION_APPROVED
+  CANCELLATION_REJECTED
+  DRIVER_ASSIGNED
+  DRIVER_CHANGED
+  DELIVERY_PICKED_UP
+  DELIVERY_ATTEMPT_FAILED
+  DELIVERY_CONFIRMED
+  RETURN_INITIATED
+  RETURN_COMPLETED
+  MANUAL_OTP_OVERRIDE
+}
+model OrderEvent {
+  id            Int            @id @default(autoincrement())
+  orderId       Int
+  performedById Int?
+
+  eventType     OrderEventType
+  fromStatus    OrderStatus?
+  toStatus      OrderStatus?
+
+  description   String?
+  metadata      Json?
+
+  createdAt     DateTime       @default(now())
+
+  order         Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  performedBy   User?          @relation("OrderEventActor", fields: [performedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@index([performedById])
+  @@index([eventType, createdAt])
+}
+enum DeliveryTripStatus {
+  PLANNED
+  IN_PROGRESS
+  RETURNING
+  COMPLETED
+  CANCELLED
+}
+model DeliveryTrip {
+  id          Int                @id @default(autoincrement())
+  branchId    Int
+  driverId    Int
+
+  status      DeliveryTripStatus @default(PLANNED)
+
+  startedAt   DateTime?
+  completedAt DateTime?
+  cancelledAt DateTime?
+
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  branch      Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  driver      User               @relation("DeliveryTripDriver", fields: [driverId], references: [id], onDelete: Restrict)
+  deliveries  Delivery[]
+
+  @@index([branchId, status, createdAt])
+  @@index([driverId, status])
+}
+enum DeliveryStatus {
+  WAITING_DRIVER
+  ASSIGNED
+  PICKED_UP
+  DELIVERED
+  FAILED
+  RETURNED
+  CANCELLED
+}
+model Delivery {
+  id             Int            @id @default(autoincrement())
+  orderId        Int            @unique
+  tripId         Int?
+
+  status         DeliveryStatus @default(WAITING_DRIVER)
+
+  assignedAt     DateTime?
+  pickedUpAt     DateTime?
+  deliveredAt    DateTime?
+  failedAt       DateTime?
+  returnedAt     DateTime?
+  cancelledAt    DateTime?
+
+  failureReason  String?
+  returnReason   String?
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  order          Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  trip           DeliveryTrip?  @relation(fields: [tripId], references: [id], onDelete: Restrict)
+
+  @@index([tripId, status])
+  @@index([status, createdAt])
 }
