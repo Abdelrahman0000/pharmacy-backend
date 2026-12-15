@@ -74,6 +74,7 @@ model Inventory {
   quantity       Int             @default(0)
   batch          Batch           @relation(fields: [batchId], references: [id])
   branch         Branch          @relation(fields: [branchId], references: [id])
+  reservedQuantity Int @default(0)
   stockMovements StockMovement[]
 
   @@unique([branchId, batchId])
