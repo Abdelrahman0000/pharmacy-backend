@@ -27,7 +27,7 @@ export class CheckoutService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  private createRequestHash(dto: CheckoutDto) {
+  private createDtoHash(dto: CheckoutDto) {
     const request = {
       addressId: dto.addressId,
       service: dto.service,
@@ -39,6 +39,60 @@ export class CheckoutService {
     return createHash('sha256').update(JSON.stringify(request)).digest('hex');
   }
 
+  private createRequestHash(
+    dto: CheckoutDto,
+    cart: {
+      branchId: number;
+      items: { productId: number; quantity: number }[];
+    },
+  ) {
+    const cartSnapshot = {
+      branchId: cart.branchId,
+      items: [...cart.items]
+        .sort((a, b) => a.productId - b.productId)
+        .map(({ productId, quantity }) => ({
+          productId,
+          quantity,
+        })),
+    };
+
+    const cartHash = createHash('sha256')
+      .update(JSON.stringify(cartSnapshot))
+      .digest('hex');
+
+    return `${this.createDtoHash(dto)}:${cartHash}`;
+  }
+
+  private validateIdempotencyRequest(
+    storedHash: string,
+    dto: CheckoutDto,
+    cart?: {
+      branchId: number;
+      items: { productId: number; quantity: number }[];
+    } | null,
+  ) {
+    const [storedDtoHash] = storedHash.split(':');
+
+    if (storedDtoHash !== this.createDtoHash(dto)) {
+      throw new ConflictException(
+        'This Idempotency-Key was already used with different checkout data',
+      );
+    }
+
+    // Cart empty means this is most likely a retry
+    // of an already completed checkout.
+    if (!cart || cart.items.length === 0) {
+      return;
+    }
+
+    const currentHash = this.createRequestHash(dto, cart);
+
+    if (storedHash !== currentHash) {
+      throw new ConflictException(
+        'This Idempotency-Key was already used with different cart data',
+      );
+    }
+  }
   private getCairoDateParts(date: Date) {
     const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Africa/Cairo',
@@ -183,9 +237,16 @@ export class CheckoutService {
       );
     }
 
-    const requestHash = this.createRequestHash(dto);
+    const orderInclude = {
+      items: {
+        include: {
+          allocations: true,
+        },
+      },
+      events: true,
+    } satisfies Prisma.OrderInclude;
 
-    // Idempotency check before reading the cart.
+    // First idempotency check.
     const existingOrder = await this.prisma.order.findUnique({
       where: {
         userId_idempotencyKey: {
@@ -193,22 +254,20 @@ export class CheckoutService {
           idempotencyKey,
         },
       },
-      include: {
-        items: {
-          include: {
-            allocations: true,
-          },
-        },
-        events: true,
-      },
+      include: orderInclude,
     });
 
     if (existingOrder) {
-      if (existingOrder.requestHash !== requestHash) {
-        throw new ConflictException(
-          'This Idempotency-Key was already used with different checkout data',
-        );
-      }
+      const currentCart = await this.prisma.cart.findUnique({
+        where: { userId },
+        include: { items: true },
+      });
+
+      this.validateIdempotencyRequest(
+        existingOrder.requestHash,
+        dto,
+        currentCart,
+      );
 
       return existingOrder;
     }
@@ -217,6 +276,7 @@ export class CheckoutService {
       try {
         return await this.prisma.$transaction(
           async (tx) => {
+            // Check for a concurrent checkout using the same key.
             const repeatedOrder = await tx.order.findUnique({
               where: {
                 userId_idempotencyKey: {
@@ -225,26 +285,6 @@ export class CheckoutService {
                 },
               },
             });
-
-            if (repeatedOrder) {
-              if (repeatedOrder.requestHash !== requestHash) {
-                throw new ConflictException(
-                  'This Idempotency-Key was already used with different checkout data',
-                );
-              }
-
-              return tx.order.findUnique({
-                where: { id: repeatedOrder.id },
-                include: {
-                  items: {
-                    include: {
-                      allocations: true,
-                    },
-                  },
-                  events: true,
-                },
-              });
-            }
 
             const cart = await tx.cart.findUnique({
               where: { userId },
@@ -257,9 +297,26 @@ export class CheckoutService {
               },
             });
 
+            // Handle concurrent/repeated requests before
+            // checking whether the cart is empty.
+            if (repeatedOrder) {
+              this.validateIdempotencyRequest(
+                repeatedOrder.requestHash,
+                dto,
+                cart,
+              );
+
+              return tx.order.findUnique({
+                where: { id: repeatedOrder.id },
+                include: orderInclude,
+              });
+            }
+
             if (!cart || cart.items.length === 0) {
               throw new BadRequestException('Your cart is empty');
             }
+
+            const requestHash = this.createRequestHash(dto, cart);
 
             const address = await tx.userAddress.findFirst({
               where: {
@@ -338,7 +395,7 @@ export class CheckoutService {
               }
             }
 
-            // Reload current branch prices and validate products.
+            // Validate products and get current branch prices.
             const productIds = cart.items.map((item) => item.productId);
 
             const branchProducts = await tx.branchProduct.findMany({
@@ -393,11 +450,13 @@ export class CheckoutService {
             );
 
             const minimumExpiryDate = new Date(estimatedDeliveryAt);
+
             minimumExpiryDate.setDate(
               minimumExpiryDate.getDate() + this.minShelfLifeDays,
             );
 
             const prepareFromAt = now;
+
             const prepareByAt = new Date(
               now.getTime() +
                 (dto.service === DeliveryType.STANDARD ? 30 : 10) * 60_000,
@@ -463,7 +522,7 @@ export class CheckoutService {
                 },
               });
 
-              // FEFO: earliest expiry first, excluding near-expiry batches.
+              // FEFO allocation.
               const inventories = await tx.inventory.findMany({
                 where: {
                   branchId: branch.id,
@@ -513,15 +572,15 @@ export class CheckoutService {
                   availableQuantity,
                 );
 
-                // Conditional update prevents two orders reserving the same stock.
+                // Atomic conditional reservation.
                 const updatedInventory = await tx.$queryRaw<{ id: number }[]>`
-                  UPDATE "Inventory"
-                  SET "reservedQuantity" =
-                    "reservedQuantity" + ${reservedQuantity}
-                  WHERE "id" = ${inventory.id}
-                    AND ("quantity" - "reservedQuantity") >= ${reservedQuantity}
-                  RETURNING "id";
-                `;
+                UPDATE "Inventory"
+                SET "reservedQuantity" =
+                  "reservedQuantity" + ${reservedQuantity}
+                WHERE "id" = ${inventory.id}
+                  AND ("quantity" - "reservedQuantity") >= ${reservedQuantity}
+                RETURNING "id";
+              `;
 
                 if (updatedInventory.length === 0) {
                   throw new ConflictException(
@@ -558,7 +617,7 @@ export class CheckoutService {
               },
             });
 
-            // The cart is cleared only after every reservation succeeds.
+            // Clear cart only after successful reservation.
             await tx.cartItem.deleteMany({
               where: {
                 cartId: cart.id,
@@ -611,22 +670,20 @@ export class CheckoutService {
                 idempotencyKey,
               },
             },
-            include: {
-              items: {
-                include: {
-                  allocations: true,
-                },
-              },
-              events: true,
-            },
+            include: orderInclude,
           });
 
           if (repeatedOrder) {
-            if (repeatedOrder.requestHash !== requestHash) {
-              throw new ConflictException(
-                'This Idempotency-Key was already used with different checkout data',
-              );
-            }
+            const currentCart = await this.prisma.cart.findUnique({
+              where: { userId },
+              include: { items: true },
+            });
+
+            this.validateIdempotencyRequest(
+              repeatedOrder.requestHash,
+              dto,
+              currentCart,
+            );
 
             return repeatedOrder;
           }

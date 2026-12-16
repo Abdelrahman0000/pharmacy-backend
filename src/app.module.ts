@@ -16,6 +16,7 @@ import { EmailModule } from './email/email.module.js';
 import { SalesModule } from './sales/sales.module.js';
 import { DeliveryModule } from './delivery/delivery.module.js';
 import { CartModule } from './cart/cart.module.js';
+import { CheckoutModule } from './checkout/checkout.module.js';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { CartModule } from './cart/cart.module.js';
     SalesModule,
     DeliveryModule,
     CartModule,
+    CheckoutModule,
   ],
   controllers: [AppController],
   providers: [AppService],
