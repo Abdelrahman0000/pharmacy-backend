@@ -1,0 +1,643 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+
+import {
+  AllocationStatus,
+  DeliveryType,
+  OrderEventType,
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+  Prisma,
+} from '../generated/prisma/client.js';
+
+import { PrismaService } from '../prisma/prisma.service.js';
+import { CheckoutDto } from './dto/checkout.dto.js';
+
+@Injectable()
+export class CheckoutService {
+  private readonly maxAttempts = 3;
+  private readonly minShelfLifeDays = 30;
+  private readonly lastOrderBeforeCloseMin = 30;
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  private createRequestHash(dto: CheckoutDto) {
+    const request = {
+      addressId: dto.addressId,
+      service: dto.service,
+      recipientName: dto.recipientName.trim(),
+      recipientPhone: dto.recipientPhone.trim(),
+      customerNotes: dto.customerNotes?.trim() ?? null,
+    };
+
+    return createHash('sha256').update(JSON.stringify(request)).digest('hex');
+  }
+
+  private getCairoDateParts(date: Date) {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Cairo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+
+    const values = Object.fromEntries(
+      parts.map((part) => [part.type, part.value]),
+    );
+
+    return {
+      date: `${values.year}-${values.month}-${values.day}`,
+      minutes: Number(values.hour) * 60 + Number(values.minute),
+    };
+  }
+
+  private async checkBranchAvailability(
+    tx: Prisma.TransactionClient,
+    branchId: number,
+    now: Date,
+    maxMinutes: number,
+  ) {
+    const { date, minutes } = this.getCairoDateParts(now);
+
+    const dateValue = new Date(`${date}T00:00:00.000Z`);
+    const dayOfWeek = dateValue.getUTCDay();
+
+    const dateSchedule = await tx.branchSchedule.findMany({
+      where: {
+        branchId,
+        date: dateValue,
+      },
+    });
+
+    const schedules =
+      dateSchedule.length > 0
+        ? dateSchedule
+        : await tx.branchSchedule.findMany({
+            where: {
+              branchId,
+              dayOfWeek,
+              date: null,
+            },
+          });
+
+    const isOpen = schedules.some(
+      (schedule) =>
+        !schedule.isClosed &&
+        schedule.opensAtMinutes !== null &&
+        schedule.closesAtMinutes !== null &&
+        minutes >= schedule.opensAtMinutes &&
+        minutes < schedule.closesAtMinutes,
+    );
+
+    if (!isOpen) {
+      throw new BadRequestException('Branch is currently closed');
+    }
+
+    const currentSchedule = schedules.find(
+      (schedule) =>
+        !schedule.isClosed &&
+        schedule.opensAtMinutes !== null &&
+        schedule.closesAtMinutes !== null &&
+        minutes >= schedule.opensAtMinutes &&
+        minutes < schedule.closesAtMinutes,
+    );
+
+    if (!currentSchedule?.closesAtMinutes) {
+      throw new BadRequestException('Branch closing time is unavailable');
+    }
+
+    const remainingMinutes = currentSchedule.closesAtMinutes - minutes;
+    const requiredMinutes = Math.max(this.lastOrderBeforeCloseMin, maxMinutes);
+
+    if (remainingMinutes < requiredMinutes) {
+      throw new BadRequestException(
+        'Not enough time remaining before branch closing',
+      );
+    }
+  }
+
+  private async countAvailableDrivers(
+    tx: Prisma.TransactionClient,
+    branchId: number,
+  ) {
+    const drivers = await tx.userBranch.findMany({
+      where: {
+        branchId,
+        endedAt: null,
+        isOnDuty: true,
+        user: {
+          isActive: true,
+          role: {
+            isActive: true,
+          },
+          jobTitles: {
+            some: {
+              endedAt: null,
+              jobTitle: {
+                name: 'DELIVERY_AGENT',
+                isActive: true,
+              },
+            },
+          },
+          drivenTrips: {
+            none: {
+              status: {
+                in: ['PLANNED', 'IN_PROGRESS', 'RETURNING'],
+              },
+            },
+          },
+        },
+      },
+      select: {
+        userId: true,
+      },
+    });
+
+    return new Set(drivers.map((driver) => driver.userId)).size;
+  }
+
+  async checkout(userId: number, idempotencyKey: string, dto: CheckoutDto) {
+    if (!idempotencyKey?.trim()) {
+      throw new BadRequestException('Idempotency-Key header is required');
+    }
+
+    if (idempotencyKey.length > 255) {
+      throw new BadRequestException('Idempotency-Key is too long');
+    }
+
+    if (
+      dto.service !== DeliveryType.STANDARD &&
+      dto.service !== DeliveryType.EXPRESS
+    ) {
+      throw new BadRequestException(
+        'Only STANDARD and EXPRESS services are currently supported',
+      );
+    }
+
+    const requestHash = this.createRequestHash(dto);
+
+    // Idempotency check before reading the cart.
+    const existingOrder = await this.prisma.order.findUnique({
+      where: {
+        userId_idempotencyKey: {
+          userId,
+          idempotencyKey,
+        },
+      },
+      include: {
+        items: {
+          include: {
+            allocations: true,
+          },
+        },
+        events: true,
+      },
+    });
+
+    if (existingOrder) {
+      if (existingOrder.requestHash !== requestHash) {
+        throw new ConflictException(
+          'This Idempotency-Key was already used with different checkout data',
+        );
+      }
+
+      return existingOrder;
+    }
+
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const repeatedOrder = await tx.order.findUnique({
+              where: {
+                userId_idempotencyKey: {
+                  userId,
+                  idempotencyKey,
+                },
+              },
+            });
+
+            if (repeatedOrder) {
+              if (repeatedOrder.requestHash !== requestHash) {
+                throw new ConflictException(
+                  'This Idempotency-Key was already used with different checkout data',
+                );
+              }
+
+              return tx.order.findUnique({
+                where: { id: repeatedOrder.id },
+                include: {
+                  items: {
+                    include: {
+                      allocations: true,
+                    },
+                  },
+                  events: true,
+                },
+              });
+            }
+
+            const cart = await tx.cart.findUnique({
+              where: { userId },
+              include: {
+                items: {
+                  include: {
+                    product: true,
+                  },
+                },
+              },
+            });
+
+            if (!cart || cart.items.length === 0) {
+              throw new BadRequestException('Your cart is empty');
+            }
+
+            const address = await tx.userAddress.findFirst({
+              where: {
+                id: dto.addressId,
+                userId,
+                zone: {
+                  isActive: true,
+                },
+              },
+              include: {
+                zone: true,
+              },
+            });
+
+            if (!address) {
+              throw new NotFoundException('Active delivery address not found');
+            }
+
+            const branch = await tx.branch.findFirst({
+              where: {
+                id: cart.branchId,
+                isActive: true,
+                deliveryEnabled: true,
+              },
+            });
+
+            if (!branch) {
+              throw new BadRequestException(
+                'The selected branch is not available for delivery',
+              );
+            }
+
+            const branchZoneRate = await tx.branchZoneRate.findFirst({
+              where: {
+                branchId: branch.id,
+                zoneId: address.zoneId,
+                service: dto.service,
+                isActive: true,
+              },
+            });
+
+            if (!branchZoneRate) {
+              throw new BadRequestException(
+                'This branch does not provide the selected delivery service to this address',
+              );
+            }
+
+            if (
+              branchZoneRate.minMinutes === null ||
+              branchZoneRate.maxMinutes === null
+            ) {
+              throw new BadRequestException(
+                'Delivery time is not configured for this service',
+              );
+            }
+
+            const now = new Date();
+
+            await this.checkBranchAvailability(
+              tx,
+              branch.id,
+              now,
+              branchZoneRate.maxMinutes,
+            );
+
+            if (dto.service === DeliveryType.EXPRESS) {
+              const availableDrivers = await this.countAvailableDrivers(
+                tx,
+                branch.id,
+              );
+
+              if (availableDrivers < 1) {
+                throw new BadRequestException(
+                  'No delivery driver is currently available for EXPRESS service',
+                );
+              }
+            }
+
+            // Reload current branch prices and validate products.
+            const productIds = cart.items.map((item) => item.productId);
+
+            const branchProducts = await tx.branchProduct.findMany({
+              where: {
+                branchId: branch.id,
+                productId: {
+                  in: productIds,
+                },
+                isAvailable: true,
+                product: {
+                  isActive: true,
+                  requiresPrescription: false,
+                },
+              },
+              include: {
+                product: true,
+              },
+            });
+
+            if (branchProducts.length !== cart.items.length) {
+              throw new BadRequestException(
+                'One or more cart products are no longer available for online ordering',
+              );
+            }
+
+            const branchProductMap = new Map(
+              branchProducts.map((item) => [item.productId, item]),
+            );
+
+            const subtotal = cart.items.reduce((total, item) => {
+              const branchProduct = branchProductMap.get(item.productId);
+
+              if (!branchProduct) {
+                throw new BadRequestException(
+                  `Product ${item.productId} is unavailable`,
+                );
+              }
+
+              return total.add(
+                new Prisma.Decimal(branchProduct.sellingPrice).mul(
+                  item.quantity,
+                ),
+              );
+            }, new Prisma.Decimal(0));
+
+            const deliveryFee = new Prisma.Decimal(branchZoneRate.fee);
+            const discountAmount = new Prisma.Decimal(0);
+            const totalAmount = subtotal.add(deliveryFee).sub(discountAmount);
+
+            const estimatedDeliveryAt = new Date(
+              now.getTime() + branchZoneRate.maxMinutes * 60_000,
+            );
+
+            const minimumExpiryDate = new Date(estimatedDeliveryAt);
+            minimumExpiryDate.setDate(
+              minimumExpiryDate.getDate() + this.minShelfLifeDays,
+            );
+
+            const prepareFromAt = now;
+            const prepareByAt = new Date(
+              now.getTime() +
+                (dto.service === DeliveryType.STANDARD ? 30 : 10) * 60_000,
+            );
+
+            const order = await tx.order.create({
+              data: {
+                orderNumber: `ORD-${randomUUID()}`,
+                userId,
+                branchId: branch.id,
+                status: OrderStatus.PENDING,
+                service: dto.service,
+                paymentMethod: PaymentMethod.CASH_ON_DELIVERY,
+                paymentStatus: PaymentStatus.PENDING,
+                subtotal,
+                deliveryFee,
+                discountAmount,
+                totalAmount,
+                estimatedMinMinutes: branchZoneRate.minMinutes,
+                estimatedMaxMinutes: branchZoneRate.maxMinutes,
+                prepareFromAt,
+                prepareByAt,
+                recipientName: dto.recipientName.trim(),
+                recipientPhone: dto.recipientPhone.trim(),
+                customerNotes: dto.customerNotes?.trim(),
+                addressSnapshot: {
+                  zone: {
+                    governorate: address.zone.governorate,
+                    city: address.zone.city,
+                    name: address.zone.name,
+                  },
+                  label: address.label,
+                  street: address.street,
+                  buildingNumber: address.buildingNumber,
+                  floor: address.floor,
+                  apartment: address.apartment,
+                  landmark: address.landmark,
+                  latitude: address.latitude.toString(),
+                  longitude: address.longitude.toString(),
+                },
+                idempotencyKey,
+                requestHash,
+              },
+            });
+
+            for (const cartItem of cart.items) {
+              const branchProduct = branchProductMap.get(cartItem.productId);
+
+              if (!branchProduct) {
+                throw new BadRequestException('Product is no longer available');
+              }
+
+              const orderItem = await tx.orderItem.create({
+                data: {
+                  orderId: order.id,
+                  productId: cartItem.productId,
+                  productNameSnapshot: cartItem.product.name,
+                  quantity: cartItem.quantity,
+                  unitPrice: branchProduct.sellingPrice,
+                  totalPrice: new Prisma.Decimal(
+                    branchProduct.sellingPrice,
+                  ).mul(cartItem.quantity),
+                },
+              });
+
+              // FEFO: earliest expiry first, excluding near-expiry batches.
+              const inventories = await tx.inventory.findMany({
+                where: {
+                  branchId: branch.id,
+                  quantity: {
+                    gt: 0,
+                  },
+                  batch: {
+                    productId: cartItem.productId,
+                    expiryDate: {
+                      gt: minimumExpiryDate,
+                    },
+                  },
+                },
+                include: {
+                  batch: true,
+                },
+                orderBy: [
+                  {
+                    batch: {
+                      expiryDate: 'asc',
+                    },
+                  },
+                  {
+                    id: 'asc',
+                  },
+                ],
+              });
+
+              let remainingQuantity = cartItem.quantity;
+
+              for (const inventory of inventories) {
+                if (remainingQuantity === 0) {
+                  break;
+                }
+
+                const availableQuantity = Math.max(
+                  inventory.quantity - inventory.reservedQuantity,
+                  0,
+                );
+
+                if (availableQuantity === 0) {
+                  continue;
+                }
+
+                const reservedQuantity = Math.min(
+                  remainingQuantity,
+                  availableQuantity,
+                );
+
+                // Conditional update prevents two orders reserving the same stock.
+                const updatedInventory = await tx.$queryRaw<{ id: number }[]>`
+                  UPDATE "Inventory"
+                  SET "reservedQuantity" =
+                    "reservedQuantity" + ${reservedQuantity}
+                  WHERE "id" = ${inventory.id}
+                    AND ("quantity" - "reservedQuantity") >= ${reservedQuantity}
+                  RETURNING "id";
+                `;
+
+                if (updatedInventory.length === 0) {
+                  throw new ConflictException(
+                    'Stock changed during checkout. Please try again.',
+                  );
+                }
+
+                await tx.orderItemAllocation.create({
+                  data: {
+                    orderItemId: orderItem.id,
+                    inventoryId: inventory.id,
+                    quantity: reservedQuantity,
+                    status: AllocationStatus.RESERVED,
+                  },
+                });
+
+                remainingQuantity -= reservedQuantity;
+              }
+
+              if (remainingQuantity > 0) {
+                throw new BadRequestException(
+                  `Insufficient online stock for ${cartItem.product.name}. Missing quantity: ${remainingQuantity}`,
+                );
+              }
+            }
+
+            await tx.orderEvent.create({
+              data: {
+                orderId: order.id,
+                type: OrderEventType.STATUS_CHANGED,
+                fromValue: null,
+                toValue: OrderStatus.PENDING,
+                reason: 'Order created successfully through checkout',
+              },
+            });
+
+            // The cart is cleared only after every reservation succeeds.
+            await tx.cartItem.deleteMany({
+              where: {
+                cartId: cart.id,
+              },
+            });
+
+            return tx.order.findUnique({
+              where: {
+                id: order.id,
+              },
+              include: {
+                items: {
+                  include: {
+                    allocations: {
+                      include: {
+                        inventory: {
+                          include: {
+                            batch: true,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+                events: true,
+              },
+            });
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < this.maxAttempts
+        ) {
+          continue;
+        }
+
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          const repeatedOrder = await this.prisma.order.findUnique({
+            where: {
+              userId_idempotencyKey: {
+                userId,
+                idempotencyKey,
+              },
+            },
+            include: {
+              items: {
+                include: {
+                  allocations: true,
+                },
+              },
+              events: true,
+            },
+          });
+
+          if (repeatedOrder) {
+            if (repeatedOrder.requestHash !== requestHash) {
+              throw new ConflictException(
+                'This Idempotency-Key was already used with different checkout data',
+              );
+            }
+
+            return repeatedOrder;
+          }
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException(
+      'Checkout could not be completed. Please try again.',
+    );
+  }
+}
