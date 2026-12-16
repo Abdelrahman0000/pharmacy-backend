@@ -1068,4 +1068,172 @@ export class DeliveryService {
 
     throw new ConflictException('Transaction failed. Please try again.');
   }
+  async startTrip(userId: number, tripId: number) {
+    const driver = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            isActive: true,
+          },
+        },
+        jobTitles: {
+          where: {
+            endedAt: null,
+            jobTitle: {
+              name: 'DELIVERY_AGENT',
+              isActive: true,
+            },
+          },
+          select: { id: true },
+        },
+      },
+    });
+
+    if (
+      !driver ||
+      !driver.isActive ||
+      !driver.role.isActive ||
+      driver.jobTitles.length === 0
+    ) {
+      throw new ForbiddenException('You are not an active delivery agent');
+    }
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const trip = await tx.deliveryTrip.findUnique({
+              where: { id: tripId },
+              include: {
+                deliveries: {
+                  include: {
+                    order: true,
+                  },
+                },
+              },
+            });
+
+            if (!trip) {
+              throw new NotFoundException('Delivery trip not found');
+            }
+
+            if (trip.driverId !== userId) {
+              throw new ForbiddenException('This trip is not assigned to you');
+            }
+
+            if (trip.status !== DeliveryTripStatus.PLANNED) {
+              throw new ConflictException('Only planned trips can be started');
+            }
+
+            const assignment = await tx.userBranch.findFirst({
+              where: {
+                userId,
+                branchId: trip.branchId,
+                endedAt: null,
+                isOnDuty: true,
+              },
+            });
+
+            if (!assignment) {
+              throw new ForbiddenException(
+                'You are not on duty at this branch',
+              );
+            }
+
+            if (
+              trip.deliveries.length === 0 ||
+              trip.deliveries.some(
+                (delivery) =>
+                  delivery.status !== DeliveryStatus.ASSIGNED ||
+                  delivery.order.status !== OrderStatus.READY_FOR_DELIVERY,
+              )
+            ) {
+              throw new ConflictException(
+                'Trip contains unavailable deliveries',
+              );
+            }
+
+            const now = new Date();
+
+            await tx.deliveryTrip.update({
+              where: { id: tripId },
+              data: {
+                status: DeliveryTripStatus.IN_PROGRESS,
+                startedAt: now,
+              },
+            });
+
+            for (const delivery of trip.deliveries) {
+              await tx.delivery.update({
+                where: { id: delivery.id },
+                data: {
+                  status: DeliveryStatus.PICKED_UP,
+                  pickedUpAt: now,
+                },
+              });
+
+              await tx.order.update({
+                where: { id: delivery.orderId },
+                data: {
+                  status: OrderStatus.OUT_FOR_DELIVERY,
+                  outForDeliveryAt: now,
+                },
+              });
+
+              await tx.orderEvent.create({
+                data: {
+                  orderId: delivery.orderId,
+                  actorId: userId,
+                  type: OrderEventType.STATUS_CHANGED,
+                  fromValue: OrderStatus.READY_FOR_DELIVERY,
+                  toValue: OrderStatus.OUT_FOR_DELIVERY,
+                  reason: `Order picked up in trip ${tripId}`,
+                },
+              });
+            }
+
+            return tx.deliveryTrip.findUnique({
+              where: { id: tripId },
+              include: {
+                deliveries: {
+                  orderBy: { stopOrder: 'asc' },
+                  include: {
+                    order: {
+                      select: {
+                        id: true,
+                        orderNumber: true,
+                        recipientName: true,
+                        recipientPhone: true,
+                        addressSnapshot: true,
+                        totalAmount: true,
+                        paymentMethod: true,
+                      },
+                    },
+                  },
+                },
+              },
+            });
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
+  }
 }

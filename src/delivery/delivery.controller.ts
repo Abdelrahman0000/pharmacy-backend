@@ -130,4 +130,12 @@ export class DeliveryController {
   ) {
     return this.deliveryService.createTrip(req.user.userId, dto);
   }
+  @UseGuards(JwtAuthGuard)
+  @Patch('trips/:id/start')
+  startTrip(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.startTrip(req.user.userId, id);
+  }
 }
