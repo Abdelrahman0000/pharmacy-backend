@@ -12,6 +12,7 @@ import { UpdateDeliveryZoneDto } from './dto/update-delivery-zone.dto.js';
 import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
 import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -208,5 +209,122 @@ export class DeliveryService {
       },
       orderBy: [{ isPrimary: 'desc' }, { createdAt: 'desc' }],
     });
+  }
+  async updateAddress(
+    userId: number,
+    addressId: number,
+    dto: UpdateUserAddressDto,
+  ) {
+    const maxAttempts = 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const address = await tx.userAddress.findFirst({
+              where: {
+                id: addressId,
+                userId,
+              },
+            });
+
+            if (!address) {
+              throw new NotFoundException('Address not found');
+            }
+
+            if (dto.zoneId !== undefined) {
+              const zone = await tx.deliveryZone.findUnique({
+                where: { id: dto.zoneId },
+                select: { id: true, isActive: true },
+              });
+
+              if (!zone) {
+                throw new NotFoundException('Delivery zone not found');
+              }
+
+              if (!zone.isActive) {
+                throw new BadRequestException(
+                  'This delivery zone is not active',
+                );
+              }
+            }
+
+            if (dto.isPrimary === true) {
+              await tx.userAddress.updateMany({
+                where: { userId, isPrimary: true },
+                data: { isPrimary: false },
+              });
+            }
+
+            if (dto.isPrimary === false && address.isPrimary) {
+              const anotherAddress = await tx.userAddress.findFirst({
+                where: {
+                  userId,
+                  id: { not: addressId },
+                },
+                orderBy: { createdAt: 'desc' },
+              });
+
+              if (!anotherAddress) {
+                throw new BadRequestException(
+                  'You must have at least one primary address',
+                );
+              }
+
+              await tx.userAddress.update({
+                where: { id: anotherAddress.id },
+                data: { isPrimary: true },
+              });
+            }
+
+            return tx.userAddress.update({
+              where: { id: addressId },
+              data: {
+                ...(dto.zoneId !== undefined && { zoneId: dto.zoneId }),
+                ...(dto.label !== undefined && { label: dto.label }),
+                ...(dto.street !== undefined && {
+                  street: dto.street.trim(),
+                }),
+                ...(dto.buildingNumber !== undefined && {
+                  buildingNumber: dto.buildingNumber.trim(),
+                }),
+                ...(dto.floor !== undefined && {
+                  floor: dto.floor.trim(),
+                }),
+                ...(dto.apartment !== undefined && {
+                  apartment: dto.apartment.trim(),
+                }),
+                ...(dto.landmark !== undefined && {
+                  landmark: dto.landmark.trim(),
+                }),
+                ...(dto.latitude !== undefined && {
+                  latitude: dto.latitude,
+                }),
+                ...(dto.longitude !== undefined && {
+                  longitude: dto.longitude,
+                }),
+                ...(dto.isPrimary !== undefined && {
+                  isPrimary: dto.isPrimary,
+                }),
+              },
+              include: { zone: true },
+            });
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < maxAttempts
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
   }
 }

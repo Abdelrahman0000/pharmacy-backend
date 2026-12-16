@@ -17,6 +17,7 @@ import { UpdateDeliveryZoneDto } from './dto/update-delivery-zone.dto.js';
 import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
+import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -61,5 +62,14 @@ export class DeliveryController {
   @Get('addresses')
   findMyAddresses(@Req() req: { user: { userId: number } }) {
     return this.deliveryService.findMyAddresses(req.user.userId);
+  }
+  @UseGuards(JwtAuthGuard)
+  @Patch('addresses/:id')
+  updateAddress(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateUserAddressDto,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.updateAddress(req.user.userId, id, dto);
   }
 }
