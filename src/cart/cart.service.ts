@@ -82,11 +82,21 @@ export class CartService {
             let cart = await tx.cart.findUnique({
               where: { userId },
             });
-
             if (cart && cart.branchId !== dto.branchId) {
-              throw new ConflictException(
-                'Your cart belongs to another branch. Clear your cart first.',
-              );
+              const itemsCount = await tx.cartItem.count({
+                where: { cartId: cart.id },
+              });
+
+              if (itemsCount > 0) {
+                throw new ConflictException(
+                  'Your cart contains items from another branch. Clear it first.',
+                );
+              }
+
+              cart = await tx.cart.update({
+                where: { id: cart.id },
+                data: { branchId: dto.branchId },
+              });
             }
 
             if (!cart) {
@@ -196,7 +206,44 @@ export class CartService {
     if (!item) {
       throw new NotFoundException('Cart item not found');
     }
+    const [branch, product, branchProduct] = await Promise.all([
+      this.prisma.branch.findFirst({
+        where: {
+          id: item.cart.branchId,
+          isActive: true,
+          deliveryEnabled: true,
+        },
+      }),
+      this.prisma.product.findFirst({
+        where: {
+          id: item.productId,
+          isActive: true,
+        },
+      }),
+      this.prisma.branchProduct.findFirst({
+        where: {
+          branchId: item.cart.branchId,
+          productId: item.productId,
+          isAvailable: true,
+        },
+      }),
+    ]);
 
+    if (!branch) {
+      throw new BadRequestException(
+        'This branch is not available for delivery',
+      );
+    }
+
+    if (!product) {
+      throw new BadRequestException('This product is not available');
+    }
+
+    if (!branchProduct) {
+      throw new BadRequestException(
+        'This product is not available in this branch',
+      );
+    }
     const inventory = await this.prisma.inventory.findMany({
       where: {
         branchId: item.cart.branchId,
