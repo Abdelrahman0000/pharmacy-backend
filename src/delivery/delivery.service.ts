@@ -40,6 +40,9 @@ import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
 import { FailDeliveryDto } from './dto/trip.dto/fail-delivery.dto.js';
 import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
 
+/** Maximum number of deliveries a single trip may carry. */
+export const MAX_STOPS_PER_TRIP = 10;
+
 @Injectable()
 export class DeliveryService {
   constructor(
@@ -48,6 +51,59 @@ export class DeliveryService {
     private readonly emailService: EmailService,
     private readonly configService: ConfigService,
   ) {}
+
+  /**
+   * Postgres serialization failures arrive as P2034, and Prisma 7 with the pg
+   * adapter also reports them as P2010 carrying a TransactionWriteConflict
+   * driver adapter error (SQLSTATE 40001). Both are retryable.
+   */
+  private isWriteConflict(error: unknown): boolean {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
+      return false;
+    }
+
+    if (error.code === 'P2034') {
+      return true;
+    }
+
+    if (error.code !== 'P2010') {
+      return false;
+    }
+
+    const meta = error.meta as Record<string, unknown> | undefined;
+
+    if (!meta) {
+      return false;
+    }
+
+    const kinds: string[] = [];
+    const collect = (value: unknown) => {
+      if (!value || typeof value !== 'object') {
+        return;
+      }
+
+      const kind = (value as { kind?: unknown }).kind;
+
+      if (typeof kind === 'string') {
+        kinds.push(kind);
+      }
+
+      collect((value as { cause?: unknown }).cause);
+    };
+
+    collect(meta.driverAdapterError);
+    collect(meta);
+
+    if (kinds.includes('TransactionWriteConflict')) {
+      return true;
+    }
+
+    try {
+      return JSON.stringify(meta).includes('TransactionWriteConflict');
+    } catch {
+      return false;
+    }
+  }
   // start Deliver Area CRUD
   async createZone(dto: CreateDeliveryZoneDto) {
     try {
@@ -219,8 +275,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < maxAttempts
         ) {
           continue;
@@ -345,8 +400,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < maxAttempts
         ) {
           continue;
@@ -400,8 +454,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < maxAttempts
         ) {
           continue;
@@ -873,6 +926,12 @@ export class DeliveryService {
   // start trip
 
   async createTrip(userId: number, dto: CreateDeliveryTripDto) {
+    if (dto.orderIds.length > MAX_STOPS_PER_TRIP) {
+      throw new BadRequestException(
+        `A delivery trip cannot contain more than ${MAX_STOPS_PER_TRIP} stops`,
+      );
+    }
+
     // التأكد من صلاحية المستخدم
     const actor = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -1071,8 +1130,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -1290,8 +1348,7 @@ export class DeliveryService {
         return result.trip;
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -1664,8 +1721,7 @@ export class DeliveryService {
         return result;
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -1820,8 +1876,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -1955,8 +2010,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -1980,7 +2034,7 @@ export class DeliveryService {
                 id: true,
                 isActive: true,
                 role: {
-                  select: { isActive: true },
+                  select: { isActive: true, name: true },
                 },
               },
             });
@@ -2042,7 +2096,7 @@ export class DeliveryService {
               },
             });
 
-            if (!assignment) {
+            if (!assignment && receiver.role.name !== 'COMPANY_OWNER') {
               throw new ForbiddenException(
                 'You are not on duty at this branch',
               );
@@ -2109,8 +2163,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -2133,7 +2186,7 @@ export class DeliveryService {
               select: {
                 id: true,
                 isActive: true,
-                role: { select: { isActive: true } },
+                role: { select: { isActive: true, name: true } },
               },
             });
 
@@ -2196,7 +2249,7 @@ export class DeliveryService {
               },
             });
 
-            if (!assignment) {
+            if (!assignment && employee.role.name !== 'COMPANY_OWNER') {
               throw new ForbiddenException(
                 'You are not on duty at this branch',
               );
@@ -2337,8 +2390,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -2506,8 +2558,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;
@@ -2686,8 +2737,7 @@ export class DeliveryService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < 3
         ) {
           continue;

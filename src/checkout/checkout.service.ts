@@ -27,6 +27,59 @@ export class CheckoutService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Postgres serialization failures arrive as P2034, and Prisma 7 with the pg
+   * adapter also reports them as P2010 carrying a TransactionWriteConflict
+   * driver adapter error (SQLSTATE 40001). Both are retryable.
+   */
+  private isWriteConflict(error: unknown): boolean {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
+      return false;
+    }
+
+    if (error.code === 'P2034') {
+      return true;
+    }
+
+    if (error.code !== 'P2010') {
+      return false;
+    }
+
+    const meta = error.meta as Record<string, unknown> | undefined;
+
+    if (!meta) {
+      return false;
+    }
+
+    const kinds: string[] = [];
+    const collect = (value: unknown) => {
+      if (!value || typeof value !== 'object') {
+        return;
+      }
+
+      const kind = (value as { kind?: unknown }).kind;
+
+      if (typeof kind === 'string') {
+        kinds.push(kind);
+      }
+
+      collect((value as { cause?: unknown }).cause);
+    };
+
+    collect(meta.driverAdapterError);
+    collect(meta);
+
+    if (kinds.includes('TransactionWriteConflict')) {
+      return true;
+    }
+
+    try {
+      return JSON.stringify(meta).includes('TransactionWriteConflict');
+    } catch {
+      return false;
+    }
+  }
+
   private createDtoHash(dto: CheckoutDto) {
     const request = {
       addressId: dto.addressId,
@@ -652,8 +705,7 @@ export class CheckoutService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          this.isWriteConflict(error) &&
           attempt < this.maxAttempts
         ) {
           continue;
