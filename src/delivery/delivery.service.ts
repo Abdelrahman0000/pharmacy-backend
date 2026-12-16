@@ -16,6 +16,7 @@ import { UpdateUserAddressDto } from './dto/user-address.dto/update-user-address
 import { CreateBranchZoneRateDto } from './dto/branches-zone.dto/create-branch-zone-rate.dto.js';
 import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone-rates.dto.js';
 import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
+import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/find-branch-recommendations.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -522,5 +523,200 @@ export class DeliveryService {
         zone: true,
       },
     });
+  }
+  // start branch recommendation CRUD
+
+  async findBranchRecommendations(
+    userId: number,
+    dto: FindBranchRecommendationsDto,
+  ) {
+    // 1. Verify that the address belongs to the current user.
+    const address = await this.prisma.userAddress.findFirst({
+      where: {
+        id: dto.addressId,
+        userId,
+      },
+      select: {
+        id: true,
+        zoneId: true,
+        zone: {
+          select: {
+            id: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    if (!address) {
+      throw new NotFoundException('Address not found');
+    }
+
+    if (!address.zone.isActive) {
+      throw new BadRequestException('Delivery zone is not active');
+    }
+
+    // 2. Merge duplicate product IDs defensively.
+    const requestedItems = new Map<number, number>();
+
+    for (const item of dto.items) {
+      requestedItems.set(
+        item.productId,
+        (requestedItems.get(item.productId) ?? 0) + item.quantity,
+      );
+    }
+
+    const productIds = [...requestedItems.keys()];
+
+    // 3. Get active branches that deliver to this zone.
+    const branches = await this.prisma.branch.findMany({
+      where: {
+        isActive: true,
+        deliveryEnabled: true,
+        zoneRates: {
+          some: {
+            zoneId: address.zoneId,
+            isActive: true,
+            service: 'STANDARD',
+          },
+        },
+      },
+      select: {
+        id: true,
+        name: true,
+        zoneRates: {
+          where: {
+            zoneId: address.zoneId,
+            isActive: true,
+            service: 'STANDARD',
+          },
+          select: {
+            fee: true,
+            minMinutes: true,
+            maxMinutes: true,
+          },
+        },
+        products: {
+          where: {
+            productId: { in: productIds },
+            isAvailable: true,
+          },
+          select: {
+            productId: true,
+            sellingPrice: true,
+          },
+        },
+        inventory: {
+          where: {
+            batch: {
+              productId: { in: productIds },
+              expiryDate: { gt: new Date() },
+            },
+          },
+          select: {
+            quantity: true,
+            reservedQuantity: true,
+            batch: {
+              select: {
+                productId: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    // 4. Evaluate product availability for every branch.
+    const evaluatedBranches = branches.map((branch) => {
+      const availableQuantities = new Map<number, number>();
+
+      for (const stock of branch.inventory) {
+        const productId = stock.batch.productId;
+        const available = stock.quantity - stock.reservedQuantity;
+
+        availableQuantities.set(
+          productId,
+          (availableQuantities.get(productId) ?? 0) + Math.max(available, 0),
+        );
+      }
+
+      const prices = new Map(
+        branch.products.map((product) => [
+          product.productId,
+          product.sellingPrice,
+        ]),
+      );
+
+      const missingItems = [];
+      const availableItems = [];
+
+      for (const [productId, requiredQuantity] of requestedItems) {
+        const availableQuantity = availableQuantities.get(productId) ?? 0;
+
+        const sellingPrice = prices.get(productId);
+
+        if (
+          availableQuantity < requiredQuantity ||
+          sellingPrice === undefined
+        ) {
+          missingItems.push({
+            productId,
+            requestedQuantity: requiredQuantity,
+            availableQuantity,
+          });
+        } else {
+          availableItems.push({
+            productId,
+            quantity: requiredQuantity,
+            unitPrice: sellingPrice,
+            totalPrice: Number(sellingPrice) * requiredQuantity,
+          });
+        }
+      }
+
+      const rate = branch.zoneRates[0];
+
+      return {
+        branchId: branch.id,
+        branchName: branch.name,
+        canFulfillOrder: missingItems.length === 0,
+        availableItems,
+        missingItems,
+        service: {
+          type: 'STANDARD',
+          fee: rate.fee,
+          minMinutes: rate.minMinutes,
+          maxMinutes: rate.maxMinutes,
+        },
+      };
+    });
+
+    // 5. Rank branches that can fulfill the complete order.
+    const eligibleBranches = evaluatedBranches
+      .filter((branch) => branch.canFulfillOrder)
+      .sort((a, b) => {
+        const aMax = a.service.maxMinutes ?? Number.MAX_SAFE_INTEGER;
+        const bMax = b.service.maxMinutes ?? Number.MAX_SAFE_INTEGER;
+
+        const aMin = a.service.minMinutes ?? Number.MAX_SAFE_INTEGER;
+        const bMin = b.service.minMinutes ?? Number.MAX_SAFE_INTEGER;
+
+        return (
+          aMax - bMax ||
+          aMin - bMin ||
+          Number(a.service.fee) - Number(b.service.fee)
+        );
+      });
+
+    return {
+      addressId: address.id,
+      zoneId: address.zoneId,
+      hasAvailableBranch: eligibleBranches.length > 0,
+      recommendedBranch: eligibleBranches[0] ?? null,
+      alternatives: eligibleBranches.slice(1),
+      unavailableBranches: evaluatedBranches.filter(
+        (branch) => !branch.canFulfillOrder,
+      ),
+    };
   }
 }

@@ -24,6 +24,7 @@ import { Permissions } from '../auth/decorators/permissions.decorator.js';
 import { CreateBranchZoneRateDto } from './dto/branches-zone.dto/create-branch-zone-rate.dto.js';
 import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone-rates.dto.js';
 import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
+import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/find-branch-recommendations.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -109,5 +110,14 @@ export class DeliveryController {
     @Body() dto: UpdateBranchZoneRateDto,
   ) {
     return this.deliveryService.updateBranchZoneRate(id, dto);
+  }
+  // start branch recommendation CURD
+  @UseGuards(JwtAuthGuard)
+  @Post('branches/recommendations')
+  findBranchRecommendations(
+    @Body() dto: FindBranchRecommendationsDto,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.findBranchRecommendations(req.user.userId, dto);
   }
 }
