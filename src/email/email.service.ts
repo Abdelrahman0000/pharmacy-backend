@@ -89,4 +89,28 @@ export class EmailService {
       );
     }
   }
+
+  async sendDeliveryOtpEmail(email: string, otp: string, orderNumber: string) {
+    const { error } = await this.resend.emails.send({
+      from: 'Pharmacy <onboarding@resend.dev>',
+      to: email,
+      subject: `Delivery confirmation - ${orderNumber}`,
+      html: `
+      <div style="font-family: Arial, sans-serif; max-width: 500px; margin: auto; padding: 30px;">
+        <h2>Confirm Your Delivery</h2>
+        <p>Your order <strong>${orderNumber}</strong> is out for delivery.</p>
+        <p>Share this code with the delivery driver only when you receive your order.</p>
+        <h1 style="letter-spacing: 8px; text-align: center;">${otp}</h1>
+      
+        <p>If you have not received your order, do not share this code.</p>
+      </div>
+    `,
+    });
+
+    if (error) {
+      throw new InternalServerErrorException(
+        `Failed to send delivery OTP: ${error.message}`,
+      );
+    }
+  }
 }

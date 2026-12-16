@@ -25,12 +25,17 @@ import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone
 import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
 import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/find-branch-recommendations.dto.js';
 import { CreateDeliveryTripDto } from './dto/trip.dto/create-delivery-trip.dto.js';
+import { EmailService } from '../email/email.service.js';
+import { ConfigService } from '@nestjs/config';
+import { createHmac, randomInt } from 'node:crypto';
 
 @Injectable()
 export class DeliveryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventoryService: InventoryService,
+    private readonly emailService: EmailService,
+    private readonly configService: ConfigService,
   ) {}
   // start Deliver Area CRUD
   async createZone(dto: CreateDeliveryZoneDto) {
@@ -1101,16 +1106,30 @@ export class DeliveryService {
       throw new ForbiddenException('You are not an active delivery agent');
     }
 
+    const otpSecret = this.configService.get<string>('DELIVERY_OTP_SECRET');
+
+    if (!otpSecret) {
+      throw new Error('DELIVERY_OTP_SECRET is not configured');
+    }
+
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        return await this.prisma.$transaction(
+        const result = await this.prisma.$transaction(
           async (tx) => {
             const trip = await tx.deliveryTrip.findUnique({
               where: { id: tripId },
               include: {
                 deliveries: {
                   include: {
-                    order: true,
+                    order: {
+                      include: {
+                        user: {
+                          select: {
+                            email: true,
+                          },
+                        },
+                      },
+                    },
                   },
                 },
               },
@@ -1157,6 +1176,11 @@ export class DeliveryService {
             }
 
             const now = new Date();
+            const otpEmails: {
+              email: string;
+              otp: string;
+              orderNumber: string;
+            }[] = [];
 
             await tx.deliveryTrip.update({
               where: { id: tripId },
@@ -1167,11 +1191,20 @@ export class DeliveryService {
             });
 
             for (const delivery of trip.deliveries) {
+              const otp = randomInt(100000, 1000000).toString();
+              const otpHash = createHmac('sha256', otpSecret)
+                .update(`${delivery.orderId}:${otp}`)
+                .digest('hex');
+
               await tx.delivery.update({
                 where: { id: delivery.id },
                 data: {
                   status: DeliveryStatus.PICKED_UP,
                   pickedUpAt: now,
+                  otpHash,
+                  otpExpiresAt: null,
+                  otpAttempts: 0,
+                  otpVerifiedAt: null,
                 },
               });
 
@@ -1193,9 +1226,15 @@ export class DeliveryService {
                   reason: `Order picked up in trip ${tripId}`,
                 },
               });
+
+              otpEmails.push({
+                email: delivery.order.user.email,
+                otp,
+                orderNumber: delivery.order.orderNumber,
+              });
             }
 
-            return tx.deliveryTrip.findUnique({
+            const updatedTrip = await tx.deliveryTrip.findUnique({
               where: { id: tripId },
               include: {
                 deliveries: {
@@ -1216,11 +1255,28 @@ export class DeliveryService {
                 },
               },
             });
+
+            return {
+              trip: updatedTrip,
+              otpEmails,
+            };
           },
           {
             isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
           },
         );
+
+        await Promise.all(
+          result.otpEmails.map((item) =>
+            this.emailService.sendDeliveryOtpEmail(
+              item.email,
+              item.otp,
+              item.orderNumber,
+            ),
+          ),
+        );
+
+        return result.trip;
       } catch (error) {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&

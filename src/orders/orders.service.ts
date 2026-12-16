@@ -239,7 +239,19 @@ export class OrdersService {
           },
         },
         delivery: {
-          include: {
+          select: {
+            id: true,
+            status: true,
+            pickedUpAt: true,
+            completedAt: true,
+            confirmedAt: true,
+            confirmationMethod: true,
+            cashCollectedAmount: true,
+            cashCollectedAt: true,
+            failureReason: true,
+            failureNotes: true,
+            failedAt: true,
+            returnedAt: true,
             trip: {
               include: {
                 driver: {
