@@ -159,4 +159,22 @@ export class DeliveryController {
   ) {
     return this.deliveryService.failDelivery(req.user.userId, orderId, dto);
   }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('trips/:id/return')
+  returnTripToBranch(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.returnTripToBranch(req.user.userId, id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('orders/:orderId/receive-return')
+  receiveReturn(
+    @Param('orderId', ParseIntPipe) orderId: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.receiveReturn(req.user.userId, orderId);
+  }
 }
