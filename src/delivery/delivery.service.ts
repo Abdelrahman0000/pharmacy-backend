@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -13,11 +14,15 @@ import { UpdateDeliveryZoneDto } from './dto/delivery-zone.dto/update-delivery-z
 import { FindDeliveryZonesDto } from './dto/delivery-zone.dto/find-delivery-zones.dto.js';
 import { CreateUserAddressDto } from './dto/user-address.dto/create-user-address.dto.js';
 import {
+  AllocationStatus,
+  ConfirmationMethod,
   DeliveryStatus,
   DeliveryTripStatus,
   OrderEventType,
   OrderStatus,
   Prisma,
+  SalesStatus,
+  StockMovementType,
 } from '../generated/prisma/client.js';
 import { UpdateUserAddressDto } from './dto/user-address.dto/update-user-address.dto.js';
 import { CreateBranchZoneRateDto } from './dto/branches-zone.dto/create-branch-zone-rate.dto.js';
@@ -27,7 +32,8 @@ import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/fi
 import { CreateDeliveryTripDto } from './dto/trip.dto/create-delivery-trip.dto.js';
 import { EmailService } from '../email/email.service.js';
 import { ConfigService } from '@nestjs/config';
-import { createHmac, randomInt } from 'node:crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -1284,6 +1290,389 @@ export class DeliveryService {
           attempt < 3
         ) {
           continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
+  }
+  async confirmDelivery(
+    userId: number,
+    orderId: number,
+    dto: ConfirmDeliveryDto,
+  ) {
+    const driver = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            isActive: true,
+          },
+        },
+        jobTitles: {
+          where: {
+            endedAt: null,
+            jobTitle: {
+              name: 'DELIVERY_AGENT',
+              isActive: true,
+            },
+          },
+          select: { id: true },
+        },
+      },
+    });
+
+    if (
+      !driver ||
+      !driver.isActive ||
+      !driver.role.isActive ||
+      driver.jobTitles.length === 0
+    ) {
+      throw new ForbiddenException('You are not an active delivery agent');
+    }
+
+    const otpSecret = this.configService.get<string>('DELIVERY_OTP_SECRET');
+
+    if (!otpSecret) {
+      throw new Error('DELIVERY_OTP_SECRET is not configured');
+    }
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const result = await this.prisma.$transaction(
+          async (tx) => {
+            const delivery = await tx.delivery.findUnique({
+              where: { orderId },
+              include: {
+                trip: true,
+                order: {
+                  include: {
+                    sale: true,
+                    items: {
+                      include: {
+                        allocations: {
+                          include: {
+                            inventory: {
+                              include: {
+                                batch: true,
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            });
+
+            if (!delivery) {
+              throw new NotFoundException('Delivery not found');
+            }
+
+            if (!delivery.trip || delivery.trip.driverId !== userId) {
+              throw new ForbiddenException(
+                'This delivery is not assigned to you',
+              );
+            }
+
+            if (delivery.trip.status !== DeliveryTripStatus.IN_PROGRESS) {
+              throw new ConflictException('Trip is not in progress');
+            }
+
+            const assignment = await tx.userBranch.findFirst({
+              where: {
+                userId,
+                branchId: delivery.trip.branchId,
+                endedAt: null,
+                isOnDuty: true,
+              },
+            });
+
+            if (!assignment) {
+              throw new ForbiddenException(
+                'You are not on duty at this branch',
+              );
+            }
+
+            if (delivery.status !== DeliveryStatus.PICKED_UP) {
+              throw new ConflictException(
+                'Delivery is not ready for confirmation',
+              );
+            }
+
+            if (delivery.order.status !== OrderStatus.OUT_FOR_DELIVERY) {
+              throw new ConflictException('Order is not out for delivery');
+            }
+
+            if (delivery.order.sale) {
+              throw new ConflictException(
+                'A sale already exists for this order',
+              );
+            }
+
+            if (delivery.otpVerifiedAt || !delivery.otpHash) {
+              throw new ConflictException('OTP is unavailable');
+            }
+
+            if (delivery.otpAttempts >= 5) {
+              throw new UnauthorizedException('OTP attempts limit exceeded');
+            }
+
+            const now = new Date();
+
+            if (delivery.otpExpiresAt && delivery.otpExpiresAt <= now) {
+              throw new UnauthorizedException('OTP has expired');
+            }
+
+            const submittedHash = createHmac('sha256', otpSecret)
+              .update(`${orderId}:${dto.otp}`)
+              .digest();
+
+            const storedHash = Buffer.from(delivery.otpHash, 'hex');
+
+            const isValidOtp =
+              submittedHash.length === storedHash.length &&
+              timingSafeEqual(submittedHash, storedHash);
+
+            if (!isValidOtp) {
+              const attempts = delivery.otpAttempts + 1;
+              const isLocked = attempts >= 5;
+
+              await tx.delivery.update({
+                where: { id: delivery.id },
+                data: {
+                  otpAttempts: attempts,
+                  ...(isLocked && { otpHash: null }),
+                },
+              });
+
+              if (isLocked) {
+                await tx.orderEvent.create({
+                  data: {
+                    orderId,
+                    actorId: userId,
+                    type: OrderEventType.OTP_LOCKED,
+                    reason: 'Maximum OTP attempts exceeded',
+                  },
+                });
+              }
+
+              return {
+                invalidOtp: true,
+                isLocked,
+              };
+            }
+
+            if (delivery.order.items.length === 0) {
+              throw new ConflictException('Order has no items');
+            }
+
+            const salesItems: {
+              productId: number;
+              batchId: number;
+              quantity: number;
+              unitPrice: Prisma.Decimal;
+            }[] = [];
+
+            for (const item of delivery.order.items) {
+              const allocations = item.allocations;
+
+              if (
+                allocations.length === 0 ||
+                allocations.some(
+                  (allocation) =>
+                    allocation.status !== AllocationStatus.RESERVED ||
+                    allocation.damagedQuantity > 0 ||
+                    allocation.inventory.branchId !== delivery.order.branchId ||
+                    allocation.inventory.batch.productId !== item.productId,
+                )
+              ) {
+                throw new ConflictException(
+                  'Order contains invalid inventory allocations',
+                );
+              }
+
+              const allocatedQuantity = allocations.reduce(
+                (total, allocation) => total + allocation.quantity,
+                0,
+              );
+
+              if (allocatedQuantity !== item.quantity) {
+                throw new ConflictException(
+                  'Allocated quantity does not match order quantity',
+                );
+              }
+
+              for (const allocation of allocations) {
+                const existingItem = salesItems.find(
+                  (salesItem) =>
+                    salesItem.productId === item.productId &&
+                    salesItem.batchId === allocation.inventory.batchId,
+                );
+
+                if (existingItem) {
+                  existingItem.quantity += allocation.quantity;
+                } else {
+                  salesItems.push({
+                    productId: item.productId,
+                    batchId: allocation.inventory.batchId,
+                    quantity: allocation.quantity,
+                    unitPrice: item.unitPrice,
+                  });
+                }
+              }
+            }
+
+            const sale = await tx.sales.create({
+              data: {
+                userId: delivery.order.userId,
+                createdById: userId,
+                branchId: delivery.order.branchId,
+                orderId,
+                invoiceNumber: `DEL-${delivery.order.orderNumber}`,
+                status: SalesStatus.COMPLETED,
+                subTotal: delivery.order.subtotal,
+                deliveryFee: delivery.order.deliveryFee,
+                discountAmount: delivery.order.discountAmount,
+                totalAmount: delivery.order.totalAmount,
+              },
+            });
+
+            await tx.salesItem.createMany({
+              data: salesItems.map((item) => ({
+                salesId: sale.id,
+                productId: item.productId,
+                batchId: item.batchId,
+                quantity: item.quantity,
+                unitPrice: item.unitPrice,
+              })),
+            });
+
+            for (const item of delivery.order.items) {
+              for (const allocation of item.allocations) {
+                const updatedInventory = await tx.$queryRaw<
+                  { id: number; quantity: number }[]
+                >`
+                UPDATE "Inventory"
+                SET
+                  "quantity" = "quantity" - ${allocation.quantity},
+                  "reservedQuantity" = "reservedQuantity" - ${allocation.quantity}
+                WHERE
+                  "id" = ${allocation.inventoryId}
+                  AND "branchId" = ${delivery.order.branchId}
+                  AND "quantity" >= ${allocation.quantity}
+                  AND "reservedQuantity" >= ${allocation.quantity}
+                RETURNING "id", "quantity";
+              `;
+
+                if (updatedInventory.length === 0) {
+                  throw new ConflictException(
+                    'Inventory quantity or reservation is insufficient',
+                  );
+                }
+
+                const inventory = updatedInventory[0];
+
+                await tx.stockMovement.create({
+                  data: {
+                    inventoryId: inventory.id,
+                    saleId: sale.id,
+                    createdById: userId,
+                    type: StockMovementType.SALE,
+                    quantity: allocation.quantity,
+                    quantityBefore: inventory.quantity + allocation.quantity,
+                    quantityAfter: inventory.quantity,
+                  },
+                });
+
+                await tx.orderItemAllocation.update({
+                  where: { id: allocation.id },
+                  data: {
+                    status: AllocationStatus.CONSUMED,
+                    consumedAt: now,
+                  },
+                });
+              }
+            }
+
+            await tx.delivery.update({
+              where: { id: delivery.id },
+              data: {
+                status: DeliveryStatus.DELIVERED,
+                completedAt: now,
+                otpHash: null,
+                otpVerifiedAt: now,
+                confirmationMethod: ConfirmationMethod.OTP,
+                confirmedById: userId,
+                confirmedAt: now,
+              },
+            });
+
+            await tx.order.update({
+              where: { id: orderId },
+              data: {
+                status: OrderStatus.DELIVERED,
+                deliveredAt: now,
+              },
+            });
+
+            await tx.orderEvent.create({
+              data: {
+                orderId,
+                actorId: userId,
+                type: OrderEventType.STATUS_CHANGED,
+                fromValue: OrderStatus.OUT_FOR_DELIVERY,
+                toValue: OrderStatus.DELIVERED,
+                reason: 'Delivery confirmed successfully using OTP',
+              },
+            });
+
+            return {
+              invalidOtp: false,
+              message: 'Delivery confirmed successfully',
+              orderId,
+              saleId: sale.id,
+              invoiceNumber: sale.invoiceNumber,
+              deliveredAt: now,
+            };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+
+        if (result.invalidOtp) {
+          if (result.isLocked) {
+            throw new UnauthorizedException(
+              'Maximum OTP attempts exceeded. OTP has been locked',
+            );
+          }
+
+          throw new UnauthorizedException('Invalid OTP');
+        }
+
+        return result;
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
+        }
+
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          throw new ConflictException(
+            'A sale already exists for this order or invoice number',
+          );
         }
 
         throw error;

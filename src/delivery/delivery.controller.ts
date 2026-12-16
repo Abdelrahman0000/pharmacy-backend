@@ -26,6 +26,7 @@ import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone
 import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
 import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/find-branch-recommendations.dto.js';
 import { CreateDeliveryTripDto } from './dto/trip.dto/create-delivery-trip.dto.js';
+import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -137,5 +138,15 @@ export class DeliveryController {
     @Req() req: { user: { userId: number } },
   ) {
     return this.deliveryService.startTrip(req.user.userId, id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('orders/:orderId/confirm')
+  confirmDelivery(
+    @Param('orderId', ParseIntPipe) orderId: number,
+    @Body() dto: ConfirmDeliveryDto,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.confirmDelivery(req.user.userId, orderId, dto);
   }
 }
