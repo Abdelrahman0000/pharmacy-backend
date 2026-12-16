@@ -22,6 +22,7 @@ import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
 import { Permissions } from '../auth/decorators/permissions.decorator.js';
 import { CreateBranchZoneRateDto } from '../branches/dto/create-branch-zone-rate.dto.js';
+import { FindBranchZoneRatesDto } from './dto/find-branch-zone-rates.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -89,5 +90,9 @@ export class DeliveryController {
   @Post('branch-zone-rates')
   createBranchZoneRate(@Body() dto: CreateBranchZoneRateDto) {
     return this.deliveryService.createBranchZoneRate(dto);
+  }
+  @Get('branch-zone-rates')
+  findAllBranchZoneRates(@Query() dto: FindBranchZoneRatesDto) {
+    return this.deliveryService.findAllBranchZoneRates(dto);
   }
 }

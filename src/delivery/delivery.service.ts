@@ -14,6 +14,7 @@ import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
 import { CreateBranchZoneRateDto } from '../branches/dto/create-branch-zone-rate.dto.js';
+import { FindBranchZoneRatesDto } from './dto/find-branch-zone-rates.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -461,5 +462,20 @@ export class DeliveryService {
 
       throw error;
     }
+  }
+  async findAllBranchZoneRates(dto: FindBranchZoneRatesDto) {
+    return this.prisma.branchZoneRate.findMany({
+      where: {
+        ...(dto.branchId !== undefined && { branchId: dto.branchId }),
+        ...(dto.zoneId !== undefined && { zoneId: dto.zoneId }),
+        ...(dto.service !== undefined && { service: dto.service }),
+        ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+      },
+      include: {
+        branch: true,
+        zone: true,
+      },
+      orderBy: [{ branchId: 'asc' }, { zoneId: 'asc' }, { service: 'asc' }],
+    });
   }
 }
