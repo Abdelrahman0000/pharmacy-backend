@@ -1,17 +1,25 @@
-import {IsNotEmpty , IsString , Matches } from 'class-validator';
+import {
+  IsBoolean,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+} from 'class-validator';
 export class CreateBranchDto {
-@IsString()
-@IsNotEmpty()
-@Matches(/\S/,{
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/, {
     message: 'name must contain at least one non-whitespace character',
-})
-name: string;
+  })
+  name: string;
 
-@IsString()
-@IsNotEmpty()
-@Matches(/\S/,{
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/, {
     message: 'address must contain at least one non-whitespace character',
-})
-address: string;
-
+  })
+  address: string;
+  @IsOptional()
+  @IsBoolean()
+  deliveryEnabled?: boolean;
 }
