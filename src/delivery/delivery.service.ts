@@ -530,7 +530,7 @@ export class DeliveryService {
     userId: number,
     dto: FindBranchRecommendationsDto,
   ) {
-    // 1. Verify that the address belongs to the current user.
+    // 1. التأكد أن العنوان يخص المستخدم الحالي
     const address = await this.prisma.userAddress.findFirst({
       where: {
         id: dto.addressId,
@@ -556,7 +556,7 @@ export class DeliveryService {
       throw new BadRequestException('Delivery zone is not active');
     }
 
-    // 2. Merge duplicate product IDs defensively.
+    // 2. تجميع المنتجات المكررة
     const requestedItems = new Map<number, number>();
 
     for (const item of dto.items) {
@@ -568,7 +568,7 @@ export class DeliveryService {
 
     const productIds = [...requestedItems.keys()];
 
-    // 3. Get active branches that deliver to this zone.
+    // 3. جلب الفروع التي تخدم منطقة العميل
     const branches = await this.prisma.branch.findMany({
       where: {
         isActive: true,
@@ -577,28 +577,37 @@ export class DeliveryService {
           some: {
             zoneId: address.zoneId,
             isActive: true,
-            service: 'STANDARD',
+            service: {
+              in: ['STANDARD', 'EXPRESS'],
+            },
           },
         },
       },
       select: {
         id: true,
         name: true,
+
         zoneRates: {
           where: {
             zoneId: address.zoneId,
             isActive: true,
-            service: 'STANDARD',
+            service: {
+              in: ['STANDARD', 'EXPRESS'],
+            },
           },
           select: {
+            service: true,
             fee: true,
             minMinutes: true,
             maxMinutes: true,
           },
         },
+
         products: {
           where: {
-            productId: { in: productIds },
+            productId: {
+              in: productIds,
+            },
             isAvailable: true,
           },
           select: {
@@ -606,11 +615,16 @@ export class DeliveryService {
             sellingPrice: true,
           },
         },
+
         inventory: {
           where: {
             batch: {
-              productId: { in: productIds },
-              expiryDate: { gt: new Date() },
+              productId: {
+                in: productIds,
+              },
+              expiryDate: {
+                gt: new Date(),
+              },
             },
           },
           select: {
@@ -626,97 +640,210 @@ export class DeliveryService {
       },
     });
 
-    // 4. Evaluate product availability for every branch.
-    const evaluatedBranches = branches.map((branch) => {
-      const availableQuantities = new Map<number, number>();
+    // 4. تقييم كل فرع
+    const evaluatedBranches = await Promise.all(
+      branches.map(async (branch) => {
+        const availableQuantities = new Map<number, number>();
 
-      for (const stock of branch.inventory) {
-        const productId = stock.batch.productId;
-        const available = stock.quantity - stock.reservedQuantity;
+        for (const stock of branch.inventory) {
+          const productId = stock.batch.productId;
 
-        availableQuantities.set(
-          productId,
-          (availableQuantities.get(productId) ?? 0) + Math.max(available, 0),
+          const available = stock.quantity - stock.reservedQuantity;
+
+          availableQuantities.set(
+            productId,
+            (availableQuantities.get(productId) ?? 0) + Math.max(available, 0),
+          );
+        }
+
+        const prices = new Map(
+          branch.products.map((product) => [
+            product.productId,
+            product.sellingPrice,
+          ]),
         );
-      }
 
-      const prices = new Map(
-        branch.products.map((product) => [
-          product.productId,
-          product.sellingPrice,
-        ]),
-      );
+        const missingItems = [];
+        const availableItems = [];
 
-      const missingItems = [];
-      const availableItems = [];
+        // التحقق من توافر كل المنتجات والكميات
+        for (const [productId, requiredQuantity] of requestedItems) {
+          const availableQuantity = availableQuantities.get(productId) ?? 0;
 
-      for (const [productId, requiredQuantity] of requestedItems) {
-        const availableQuantity = availableQuantities.get(productId) ?? 0;
+          const sellingPrice = prices.get(productId);
 
-        const sellingPrice = prices.get(productId);
+          if (
+            availableQuantity < requiredQuantity ||
+            sellingPrice === undefined
+          ) {
+            missingItems.push({
+              productId,
+              requestedQuantity: requiredQuantity,
+              availableQuantity,
+            });
+          } else {
+            availableItems.push({
+              productId,
+              quantity: requiredQuantity,
+              unitPrice: sellingPrice,
+              totalPrice: Number(sellingPrice) * requiredQuantity,
+            });
+          }
+        }
 
-        if (
-          availableQuantity < requiredQuantity ||
-          sellingPrice === undefined
-        ) {
-          missingItems.push({
-            productId,
-            requestedQuantity: requiredQuantity,
-            availableQuantity,
-          });
-        } else {
-          availableItems.push({
-            productId,
-            quantity: requiredQuantity,
-            unitPrice: sellingPrice,
-            totalPrice: Number(sellingPrice) * requiredQuantity,
+        const canFulfillOrder = missingItems.length === 0;
+
+        const standardRate = branch.zoneRates.find(
+          (rate) => rate.service === 'STANDARD',
+        );
+
+        const expressRate = branch.zoneRates.find(
+          (rate) => rate.service === 'EXPRESS',
+        );
+
+        const services = [];
+
+        // STANDARD: متاحة عند وجود سعر نشط
+        if (standardRate) {
+          services.push({
+            type: 'STANDARD',
+            fee: standardRate.fee,
+            minMinutes: standardRate.minMinutes,
+            maxMinutes: standardRate.maxMinutes,
           });
         }
-      }
 
-      const rate = branch.zoneRates[0];
+        // EXPRESS: تحتاج توافر المنتجات والسعة الكافية للسائقين
+        if (expressRate && canFulfillOrder) {
+          const [availableDrivers, openExpressOrders] = await Promise.all([
+            this.countAvailableDrivers(branch.id),
 
-      return {
-        branchId: branch.id,
-        branchName: branch.name,
-        canFulfillOrder: missingItems.length === 0,
-        availableItems,
-        missingItems,
-        service: {
-          type: 'STANDARD',
-          fee: rate.fee,
-          minMinutes: rate.minMinutes,
-          maxMinutes: rate.maxMinutes,
-        },
-      };
-    });
+            this.prisma.order.count({
+              where: {
+                branchId: branch.id,
+                service: {
+                  in: ['EXPRESS', 'SUPER_EXPRESS'],
+                },
+                status: {
+                  in: [
+                    'PENDING',
+                    'PREPARING',
+                    'READY_FOR_DELIVERY',
+                    'CANCELLATION_REQUESTED',
+                  ],
+                },
+                OR: [
+                  {
+                    delivery: null,
+                  },
+                  {
+                    delivery: {
+                      is: {
+                        tripId: null,
+                      },
+                    },
+                  },
+                ],
+              },
+            }),
+          ]);
 
-    // 5. Rank branches that can fulfill the complete order.
+          if (availableDrivers > openExpressOrders) {
+            services.push({
+              type: 'EXPRESS',
+              fee: expressRate.fee,
+              minMinutes: expressRate.minMinutes,
+              maxMinutes: expressRate.maxMinutes,
+            });
+          }
+        }
+
+        return {
+          branchId: branch.id,
+          branchName: branch.name,
+          canFulfillOrder,
+          availableItems,
+          missingItems,
+          services,
+        };
+      }),
+    );
+
+    // 5. اختيار وترتيب الفروع القادرة على تنفيذ الطلب
     const eligibleBranches = evaluatedBranches
       .filter((branch) => branch.canFulfillOrder)
       .sort((a, b) => {
-        const aMax = a.service.maxMinutes ?? Number.MAX_SAFE_INTEGER;
-        const bMax = b.service.maxMinutes ?? Number.MAX_SAFE_INTEGER;
+        const aService =
+          a.services.find((service) => service.type === 'STANDARD') ??
+          a.services[0];
 
-        const aMin = a.service.minMinutes ?? Number.MAX_SAFE_INTEGER;
-        const bMin = b.service.minMinutes ?? Number.MAX_SAFE_INTEGER;
+        const bService =
+          b.services.find((service) => service.type === 'STANDARD') ??
+          b.services[0];
+
+        const aMax = aService?.maxMinutes ?? Number.MAX_SAFE_INTEGER;
+        const bMax = bService?.maxMinutes ?? Number.MAX_SAFE_INTEGER;
+
+        const aMin = aService?.minMinutes ?? Number.MAX_SAFE_INTEGER;
+        const bMin = bService?.minMinutes ?? Number.MAX_SAFE_INTEGER;
 
         return (
           aMax - bMax ||
           aMin - bMin ||
-          Number(a.service.fee) - Number(b.service.fee)
+          Number(aService?.fee ?? 0) - Number(bService?.fee ?? 0)
         );
       });
 
+    // 6. إرجاع النتيجة
     return {
       addressId: address.id,
       zoneId: address.zoneId,
+
       hasAvailableBranch: eligibleBranches.length > 0,
+
       recommendedBranch: eligibleBranches[0] ?? null,
+
       alternatives: eligibleBranches.slice(1),
+
       unavailableBranches: evaluatedBranches.filter(
         (branch) => !branch.canFulfillOrder,
       ),
     };
+  }
+  async countAvailableDrivers(branchId: number) {
+    const drivers = await this.prisma.userBranch.findMany({
+      where: {
+        branchId,
+        endedAt: null,
+        isOnDuty: true,
+        user: {
+          isActive: true,
+          role: {
+            isActive: true,
+          },
+          jobTitles: {
+            some: {
+              endedAt: null,
+              jobTitle: {
+                name: 'DELIVERY_AGENT',
+                isActive: true,
+              },
+            },
+          },
+          drivenTrips: {
+            none: {
+              status: {
+                in: ['PLANNED', 'IN_PROGRESS', 'RETURNING'],
+              },
+            },
+          },
+        },
+      },
+      select: {
+        userId: true,
+      },
+    });
+
+    return new Set(drivers.map((driver) => driver.userId)).size;
   }
 }
