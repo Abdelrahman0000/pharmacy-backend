@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -18,6 +19,10 @@ export class CreateUserAddressDto {
   @IsInt()
   @Min(1)
   zoneId: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()

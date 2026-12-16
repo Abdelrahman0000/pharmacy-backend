@@ -7,12 +7,16 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
 
 import { DeliveryService } from './delivery.service.js';
 import { CreateDeliveryZoneDto } from './dto/create-delivery-zone.dto.js';
 import { UpdateDeliveryZoneDto } from './dto/update-delivery-zone.dto.js';
 import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -44,5 +48,13 @@ export class DeliveryController {
   @Patch('zones/:id/activate')
   activateZone(@Param('id', ParseIntPipe) id: number) {
     return this.deliveryService.activateZone(id);
+  }
+  @UseGuards(JwtAuthGuard)
+  @Post('addresses')
+  createAddress(
+    @Body() dto: CreateUserAddressDto,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.createAddress(req.user.userId, dto);
   }
 }

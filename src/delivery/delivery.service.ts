@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -9,6 +10,8 @@ import { InventoryService } from '../inventory/inventory.service.js';
 import { CreateDeliveryZoneDto } from './dto/create-delivery-zone.dto.js';
 import { UpdateDeliveryZoneDto } from './dto/update-delivery-zone.dto.js';
 import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
+import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 @Injectable()
 export class DeliveryService {
@@ -118,6 +121,92 @@ export class DeliveryService {
         }),
       },
       orderBy: [{ governorate: 'asc' }, { city: 'asc' }, { name: 'asc' }],
+    });
+  }
+  async createAddress(userId: number, dto: CreateUserAddressDto) {
+    const maxAttempts = 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const zone = await tx.deliveryZone.findUnique({
+              where: { id: dto.zoneId },
+              select: {
+                id: true,
+                isActive: true,
+              },
+            });
+
+            if (!zone) {
+              throw new NotFoundException('Delivery zone not found');
+            }
+
+            if (!zone.isActive) {
+              throw new BadRequestException('This delivery zone is not active');
+            }
+
+            const addressesCount = await tx.userAddress.count({
+              where: { userId },
+            });
+
+            const isPrimary = dto.isPrimary === true || addressesCount === 0;
+
+            if (isPrimary) {
+              await tx.userAddress.updateMany({
+                where: {
+                  userId,
+                  isPrimary: true,
+                },
+                data: {
+                  isPrimary: false,
+                },
+              });
+            }
+
+            return tx.userAddress.create({
+              data: {
+                userId,
+                zoneId: dto.zoneId,
+                label: dto.label,
+                street: dto.street.trim(),
+                buildingNumber: dto.buildingNumber.trim(),
+                floor: dto.floor?.trim(),
+                apartment: dto.apartment?.trim(),
+                landmark: dto.landmark?.trim(),
+                latitude: dto.latitude,
+                longitude: dto.longitude,
+                isPrimary,
+              },
+              include: {
+                zone: true,
+              },
+            });
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < maxAttempts
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+  }
+  async findMyAddresses(userId: number) {
+    return this.prisma.userAddress.findMany({
+      where: { userId },
+      include: {
+        zone: true,
+      },
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'desc' }],
     });
   }
 }
