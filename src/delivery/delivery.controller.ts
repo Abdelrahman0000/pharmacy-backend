@@ -33,20 +33,26 @@ import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
 @Controller('delivery')
 export class DeliveryController {
   constructor(private readonly deliveryService: DeliveryService) {}
-  // start Deliver Area CRUD
 
   @Get('zones')
   findAllZones(@Query() query: FindDeliveryZonesDto) {
     return this.deliveryService.findAllZones(query);
   }
+
   @Get('zones/:id')
   findOneZone(@Param('id', ParseIntPipe) id: number) {
     return this.deliveryService.findOneZone(id);
   }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
   @Post('zones')
   createZone(@Body() dto: CreateDeliveryZoneDto) {
     return this.deliveryService.createZone(dto);
   }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
   @Patch('zones/:id')
   updateZone(
     @Param('id', ParseIntPipe) id: number,
@@ -54,15 +60,20 @@ export class DeliveryController {
   ) {
     return this.deliveryService.updateZone(id, dto);
   }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
   @Patch('zones/:id/deactivate')
   deactivateZone(@Param('id', ParseIntPipe) id: number) {
     return this.deliveryService.deactivateZone(id);
   }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
   @Patch('zones/:id/activate')
   activateZone(@Param('id', ParseIntPipe) id: number) {
     return this.deliveryService.activateZone(id);
   }
-  // Start USER ADRESS CRUD
 
   @UseGuards(JwtAuthGuard)
   @Post('addresses')
@@ -72,11 +83,13 @@ export class DeliveryController {
   ) {
     return this.deliveryService.createAddress(req.user.userId, dto);
   }
+
   @UseGuards(JwtAuthGuard)
   @Get('addresses')
   findMyAddresses(@Req() req: { user: { userId: number } }) {
     return this.deliveryService.findMyAddresses(req.user.userId);
   }
+
   @UseGuards(JwtAuthGuard)
   @Patch('addresses/:id')
   updateAddress(
@@ -86,6 +99,7 @@ export class DeliveryController {
   ) {
     return this.deliveryService.updateAddress(req.user.userId, id, dto);
   }
+
   @UseGuards(JwtAuthGuard)
   @Delete('addresses/:id')
   deleteAddress(
@@ -94,7 +108,6 @@ export class DeliveryController {
   ) {
     return this.deliveryService.deleteAddress(req.user.userId, id);
   }
-  // start BRANCH ZONE CRUD
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_BRANCHES')
@@ -102,10 +115,12 @@ export class DeliveryController {
   createBranchZoneRate(@Body() dto: CreateBranchZoneRateDto) {
     return this.deliveryService.createBranchZoneRate(dto);
   }
+
   @Get('branch-zone-rates')
   findAllBranchZoneRates(@Query() dto: FindBranchZoneRatesDto) {
     return this.deliveryService.findAllBranchZoneRates(dto);
   }
+
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_BRANCHES')
   @Patch('branch-zone-rates/:id')
@@ -115,7 +130,7 @@ export class DeliveryController {
   ) {
     return this.deliveryService.updateBranchZoneRate(id, dto);
   }
-  // start branch recommendation CURD
+
   @UseGuards(JwtAuthGuard)
   @Post('branches/recommendations')
   findBranchRecommendations(
@@ -124,8 +139,9 @@ export class DeliveryController {
   ) {
     return this.deliveryService.findBranchRecommendations(req.user.userId, dto);
   }
+
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('MANAGE_BRANCHES')
+  @Permissions('TRIP_CREATE')
   @Post('trips')
   createTrip(
     @Body() dto: CreateDeliveryTripDto,
@@ -133,7 +149,9 @@ export class DeliveryController {
   ) {
     return this.deliveryService.createTrip(req.user.userId, dto);
   }
-  @UseGuards(JwtAuthGuard)
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('DELIVERY_CONFIRM')
   @Patch('trips/:id/start')
   startTrip(
     @Param('id', ParseIntPipe) id: number,
@@ -142,7 +160,8 @@ export class DeliveryController {
     return this.deliveryService.startTrip(req.user.userId, id);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('DELIVERY_CONFIRM')
   @Patch('orders/:orderId/confirm')
   confirmDelivery(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -151,7 +170,9 @@ export class DeliveryController {
   ) {
     return this.deliveryService.confirmDelivery(req.user.userId, orderId, dto);
   }
-  @UseGuards(JwtAuthGuard)
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('DELIVERY_CONFIRM')
   @Patch('orders/:orderId/fail')
   failDelivery(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -161,7 +182,8 @@ export class DeliveryController {
     return this.deliveryService.failDelivery(req.user.userId, orderId, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('DELIVERY_CONFIRM')
   @Patch('trips/:id/return')
   returnTripToBranch(
     @Param('id', ParseIntPipe) id: number,
@@ -170,7 +192,8 @@ export class DeliveryController {
     return this.deliveryService.returnTripToBranch(req.user.userId, id);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
   @Patch('orders/:orderId/receive-return')
   receiveReturn(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -179,7 +202,8 @@ export class DeliveryController {
     return this.deliveryService.receiveReturn(req.user.userId, orderId);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
   @Patch('orders/:orderId/inspect-return')
   inspectReturn(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -189,7 +213,8 @@ export class DeliveryController {
     return this.deliveryService.inspectReturn(req.user.userId, orderId, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('DELIVERY_CONFIRM')
   @Patch('orders/:orderId/collect-cash')
   collectCash(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -198,7 +223,8 @@ export class DeliveryController {
     return this.deliveryService.collectCash(req.user.userId, orderId);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('DELIVERY_CONFIRM')
   @Patch('trips/:id/complete')
   completeTrip(
     @Param('id', ParseIntPipe) id: number,
