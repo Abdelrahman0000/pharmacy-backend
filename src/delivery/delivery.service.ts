@@ -21,7 +21,7 @@ export class DeliveryService {
     private readonly prisma: PrismaService,
     private readonly inventoryService: InventoryService,
   ) {}
-
+  // start Deliver Area CRUD
   async createZone(dto: CreateDeliveryZoneDto) {
     try {
       return await this.prisma.deliveryZone.create({

@@ -19,6 +19,9 @@ import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
 import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
+import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
+import { Permissions } from '../auth/decorators/permissions.decorator.js';
+import { CreateBranchZoneRateDto } from '../branches/dto/create-branch-zone-rate.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -80,5 +83,11 @@ export class DeliveryController {
     @Req() req: { user: { userId: number } },
   ) {
     return this.deliveryService.deleteAddress(req.user.userId, id);
+  }
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
+  @Post('branch-zone-rates')
+  createBranchZoneRate(@Body() dto: CreateBranchZoneRateDto) {
+    return this.deliveryService.createBranchZoneRate(dto);
   }
 }
