@@ -57,4 +57,9 @@ export class DeliveryController {
   ) {
     return this.deliveryService.createAddress(req.user.userId, dto);
   }
+  @UseGuards(JwtAuthGuard)
+  @Get('addresses')
+  findMyAddresses(@Req() req: { user: { userId: number } }) {
+    return this.deliveryService.findMyAddresses(req.user.userId);
+  }
 }
