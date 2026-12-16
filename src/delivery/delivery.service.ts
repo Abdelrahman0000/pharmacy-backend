@@ -18,8 +18,11 @@ import {
   ConfirmationMethod,
   DeliveryStatus,
   DeliveryTripStatus,
+  OrderCancellationReason,
   OrderEventType,
   OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
   Prisma,
   SalesStatus,
   StockMovementType,
@@ -35,6 +38,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
 import { FailDeliveryDto } from './dto/trip.dto/fail-delivery.dto.js';
+import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -2111,5 +2115,415 @@ export class DeliveryService {
     }
 
     throw new ConflictException('Transaction failed. Please try again.');
+  }
+
+  async inspectReturn(userId: number, orderId: number, dto: InspectReturnDto) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const employee = await tx.user.findUnique({
+              where: { id: userId },
+              select: {
+                id: true,
+                isActive: true,
+                role: { select: { isActive: true } },
+              },
+            });
+
+            if (!employee || !employee.isActive || !employee.role.isActive) {
+              throw new ForbiddenException('User is inactive or unavailable');
+            }
+
+            const delivery = await tx.delivery.findUnique({
+              where: { orderId },
+              include: {
+                trip: true,
+                order: {
+                  include: {
+                    items: {
+                      include: {
+                        allocations: {
+                          include: { inventory: true },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            });
+
+            if (!delivery) {
+              throw new NotFoundException('Delivery not found');
+            }
+
+            if (!delivery.trip) {
+              throw new ConflictException('Delivery has no assigned trip');
+            }
+
+            if (
+              delivery.status !== DeliveryStatus.RETURNED ||
+              delivery.order.status !== OrderStatus.RETURNING ||
+              delivery.trip.status !== DeliveryTripStatus.RETURNING
+            ) {
+              throw new ConflictException(
+                'Delivery is not ready for inspection',
+              );
+            }
+
+            const assignment = await tx.userBranch.findFirst({
+              where: {
+                userId,
+                branchId: delivery.trip.branchId,
+                endedAt: null,
+                isOnDuty: true,
+                user: {
+                  isActive: true,
+                  role: { isActive: true },
+                },
+              },
+            });
+
+            if (!assignment) {
+              throw new ForbiddenException(
+                'You are not on duty at this branch',
+              );
+            }
+
+            const allocations = delivery.order.items.flatMap(
+              (item) => item.allocations,
+            );
+
+            if (allocations.length === 0) {
+              throw new ConflictException('Order has no inventory allocations');
+            }
+
+            if (
+              dto.items.length !== allocations.length ||
+              new Set(dto.items.map((item) => item.allocationId)).size !==
+                dto.items.length
+            ) {
+              throw new BadRequestException(
+                'Every allocation must be inspected exactly once',
+              );
+            }
+
+            const inspectionMap = new Map(
+              dto.items.map((item) => [item.allocationId, item]),
+            );
+
+            for (const allocation of allocations) {
+              const inspection = inspectionMap.get(allocation.id);
+
+              if (
+                !inspection ||
+                allocation.status !== AllocationStatus.RESERVED ||
+                allocation.inventory.branchId !== delivery.trip.branchId ||
+                allocation.inventory.reservedQuantity < allocation.quantity ||
+                inspection.damagedQuantity > allocation.quantity
+              ) {
+                throw new ConflictException(
+                  'Invalid allocation or inspection quantity',
+                );
+              }
+            }
+
+            const now = new Date();
+
+            for (const allocation of allocations) {
+              const inspection = inspectionMap.get(allocation.id)!;
+              const damagedQuantity = inspection.damagedQuantity;
+
+              const updatedInventory = await tx.$queryRaw<
+                { id: number; quantity: number }[]
+              >`
+              UPDATE "Inventory"
+              SET
+                "quantity" = "quantity" - ${damagedQuantity},
+                "reservedQuantity" = "reservedQuantity" - ${allocation.quantity}
+              WHERE
+                "id" = ${allocation.inventoryId}
+                AND "branchId" = ${delivery.trip.branchId}
+                AND "quantity" >= ${damagedQuantity}
+                AND "reservedQuantity" >= ${allocation.quantity}
+              RETURNING "id", "quantity"
+            `;
+
+              if (updatedInventory.length === 0) {
+                throw new ConflictException('Inventory update failed');
+              }
+
+              await tx.orderItemAllocation.update({
+                where: { id: allocation.id },
+                data: {
+                  status: AllocationStatus.RELEASED,
+                  releasedAt: now,
+                  damagedQuantity,
+                  inspectedAt: now,
+                  inspectedById: userId,
+                  inspectionNotes: inspection.notes,
+                },
+              });
+
+              if (damagedQuantity > 0) {
+                await tx.stockMovement.create({
+                  data: {
+                    inventoryId: allocation.inventoryId,
+                    createdById: userId,
+                    type: StockMovementType.DAMAGED,
+                    quantity: damagedQuantity,
+                    quantityBefore:
+                      updatedInventory[0].quantity + damagedQuantity,
+                    quantityAfter: updatedInventory[0].quantity,
+                  },
+                });
+              }
+
+              const goodQuantity = allocation.quantity - damagedQuantity;
+
+              await tx.orderEvent.create({
+                data: {
+                  orderId,
+                  allocationId: allocation.id,
+                  actorId: userId,
+                  type: OrderEventType.INSPECTION_RESULT,
+                  fromValue: AllocationStatus.RESERVED,
+                  toValue: AllocationStatus.RELEASED,
+                  reason: `Good: ${goodQuantity}, Damaged: ${damagedQuantity}. ${inspection.notes ?? ''}`,
+                },
+              });
+            }
+
+            const updatedOrder = await tx.order.update({
+              where: { id: orderId },
+              data: {
+                status: OrderStatus.CANCELLED,
+                cancellationReason: OrderCancellationReason.DELIVERY_FAILED,
+                cancelledAt: now,
+              },
+            });
+
+            await tx.orderEvent.create({
+              data: {
+                orderId,
+                actorId: userId,
+                type: OrderEventType.STATUS_CHANGED,
+                fromValue: OrderStatus.RETURNING,
+                toValue: OrderStatus.CANCELLED,
+                reason: 'Returned products inspected and order cancelled',
+              },
+            });
+
+            return {
+              message: 'Returned products inspected successfully',
+              order: updatedOrder,
+            };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
+  }
+
+  async collectCash(userId: number, orderId: number) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const delivery = await tx.delivery.findUnique({
+              where: { orderId },
+              include: {
+                trip: true,
+                order: true,
+              },
+            });
+
+            if (!delivery) {
+              throw new NotFoundException('Delivery not found');
+            }
+
+            if (!delivery.trip) {
+              throw new ConflictException('Delivery has no assigned trip');
+            }
+
+            if (
+              delivery.trip.driverId !== userId ||
+              delivery.trip.status !== DeliveryTripStatus.IN_PROGRESS
+            ) {
+              throw new ForbiddenException(
+                'You are not assigned to this active trip',
+              );
+            }
+
+            if (
+              delivery.status !== DeliveryStatus.DELIVERED ||
+              delivery.order.status !== OrderStatus.DELIVERED
+            ) {
+              throw new ConflictException('Order has not been delivered');
+            }
+
+            if (
+              delivery.order.paymentMethod !== PaymentMethod.CASH_ON_DELIVERY
+            ) {
+              throw new ConflictException(
+                'Order does not use cash on delivery',
+              );
+            }
+
+            if (delivery.order.paymentStatus === PaymentStatus.COLLECTED) {
+              throw new ConflictException('Payment has already been collected');
+            }
+
+            const now = new Date();
+
+            const [updatedDelivery, updatedOrder] = await Promise.all([
+              tx.delivery.update({
+                where: { id: delivery.id },
+                data: {
+                  cashCollectedAmount: delivery.order.totalAmount,
+                  cashCollectedAt: now,
+                },
+              }),
+              tx.order.update({
+                where: { id: orderId },
+                data: {
+                  paymentStatus: PaymentStatus.COLLECTED,
+                },
+              }),
+            ]);
+
+            await tx.orderEvent.create({
+              data: {
+                orderId,
+                actorId: userId,
+                type: OrderEventType.CASH_COLLECTED,
+                reason: `Cash collected: ${delivery.order.totalAmount}`,
+              },
+            });
+
+            return {
+              message: 'Cash collected successfully',
+              amount: updatedDelivery.cashCollectedAmount,
+              collectedAt: updatedDelivery.cashCollectedAt,
+              order: updatedOrder,
+            };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
+  }
+
+  async completeTrip(userId: number, tripId: number) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const trip = await tx.deliveryTrip.findUnique({
+          where: { id: tripId },
+          include: {
+            deliveries: {
+              include: {
+                order: {
+                  include: {
+                    items: {
+                      include: {
+                        allocations: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        if (!trip) {
+          throw new NotFoundException('Trip not found');
+        }
+
+        if (trip.driverId !== userId) {
+          throw new ForbiddenException('You are not assigned to this trip');
+        }
+
+        if (trip.status !== DeliveryTripStatus.RETURNING) {
+          throw new ConflictException('Trip is not returning to branch');
+        }
+
+        if (trip.deliveries.length === 0) {
+          throw new ConflictException('Trip has no deliveries');
+        }
+
+        const hasPendingDeliveries = trip.deliveries.some((delivery) => {
+          if (delivery.status === DeliveryStatus.DELIVERED) {
+            return (
+              delivery.order.status !== OrderStatus.DELIVERED ||
+              delivery.order.paymentStatus !== PaymentStatus.COLLECTED ||
+              !delivery.cashCollectedAt
+            );
+          }
+
+          if (delivery.status === DeliveryStatus.RETURNED) {
+            return (
+              delivery.order.status !== OrderStatus.CANCELLED ||
+              delivery.order.items.some((item) =>
+                item.allocations.some(
+                  (allocation) =>
+                    allocation.status !== AllocationStatus.RELEASED ||
+                    allocation.inspectedAt === null,
+                ),
+              )
+            );
+          }
+
+          return true;
+        });
+
+        if (hasPendingDeliveries) {
+          throw new ConflictException(
+            'Some deliveries still require processing',
+          );
+        }
+
+        const now = new Date();
+
+        return tx.deliveryTrip.update({
+          where: { id: tripId },
+          data: {
+            status: DeliveryTripStatus.COMPLETED,
+            completedAt: now,
+          },
+        });
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      },
+    );
   }
 }

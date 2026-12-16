@@ -28,6 +28,7 @@ import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/fi
 import { CreateDeliveryTripDto } from './dto/trip.dto/create-delivery-trip.dto.js';
 import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
 import { FailDeliveryDto } from './dto/trip.dto/fail-delivery.dto.js';
+import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -176,5 +177,33 @@ export class DeliveryController {
     @Req() req: { user: { userId: number } },
   ) {
     return this.deliveryService.receiveReturn(req.user.userId, orderId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('orders/:orderId/inspect-return')
+  inspectReturn(
+    @Param('orderId', ParseIntPipe) orderId: number,
+    @Body() dto: InspectReturnDto,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.inspectReturn(req.user.userId, orderId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('orders/:orderId/collect-cash')
+  collectCash(
+    @Param('orderId', ParseIntPipe) orderId: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.collectCash(req.user.userId, orderId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('trips/:id/complete')
+  completeTrip(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.completeTrip(req.user.userId, id);
   }
 }
