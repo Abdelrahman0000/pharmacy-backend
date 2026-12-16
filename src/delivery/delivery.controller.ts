@@ -141,7 +141,7 @@ export class DeliveryController {
   }
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('TRIP_CREATE')
+  @Permissions('MANAGE_DELIVERY')
   @Post('trips')
   createTrip(
     @Body() dto: CreateDeliveryTripDto,
@@ -150,8 +150,7 @@ export class DeliveryController {
     return this.deliveryService.createTrip(req.user.userId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('DELIVERY_CONFIRM')
+  @UseGuards(JwtAuthGuard)
   @Patch('trips/:id/start')
   startTrip(
     @Param('id', ParseIntPipe) id: number,
@@ -160,8 +159,7 @@ export class DeliveryController {
     return this.deliveryService.startTrip(req.user.userId, id);
   }
 
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('DELIVERY_CONFIRM')
+  @UseGuards(JwtAuthGuard)
   @Patch('orders/:orderId/confirm')
   confirmDelivery(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -171,8 +169,7 @@ export class DeliveryController {
     return this.deliveryService.confirmDelivery(req.user.userId, orderId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('DELIVERY_CONFIRM')
+  @UseGuards(JwtAuthGuard)
   @Patch('orders/:orderId/fail')
   failDelivery(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -182,8 +179,7 @@ export class DeliveryController {
     return this.deliveryService.failDelivery(req.user.userId, orderId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('DELIVERY_CONFIRM')
+  @UseGuards(JwtAuthGuard)
   @Patch('trips/:id/return')
   returnTripToBranch(
     @Param('id', ParseIntPipe) id: number,
@@ -193,7 +189,7 @@ export class DeliveryController {
   }
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('MANAGE_BRANCHES')
+  @Permissions('PROCESS_DELIVERY_RETURNS')
   @Patch('orders/:orderId/receive-return')
   receiveReturn(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -203,7 +199,7 @@ export class DeliveryController {
   }
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('MANAGE_BRANCHES')
+  @Permissions('PROCESS_DELIVERY_RETURNS')
   @Patch('orders/:orderId/inspect-return')
   inspectReturn(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -213,8 +209,7 @@ export class DeliveryController {
     return this.deliveryService.inspectReturn(req.user.userId, orderId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('DELIVERY_CONFIRM')
+  @UseGuards(JwtAuthGuard)
   @Patch('orders/:orderId/collect-cash')
   collectCash(
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -223,8 +218,7 @@ export class DeliveryController {
     return this.deliveryService.collectCash(req.user.userId, orderId);
   }
 
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions('DELIVERY_CONFIRM')
+  @UseGuards(JwtAuthGuard)
   @Patch('trips/:id/complete')
   completeTrip(
     @Param('id', ParseIntPipe) id: number,

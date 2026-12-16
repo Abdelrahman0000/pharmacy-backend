@@ -2017,6 +2017,12 @@ export class DeliveryService {
               throw new ConflictException('Delivery has no assigned trip');
             }
 
+            if (delivery.trip.driverId === userId) {
+              throw new ForbiddenException(
+                'The delivery driver cannot receive their own returned delivery',
+              );
+            }
+
             if (delivery.trip.status !== DeliveryTripStatus.RETURNING) {
               throw new ConflictException('Trip is not returning to branch');
             }
@@ -2159,6 +2165,12 @@ export class DeliveryService {
 
             if (!delivery.trip) {
               throw new ConflictException('Delivery has no assigned trip');
+            }
+
+            if (delivery.trip.driverId === userId) {
+              throw new ForbiddenException(
+                'The delivery driver cannot inspect their own returned delivery',
+              );
             }
 
             if (
