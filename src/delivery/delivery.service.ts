@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,12 +12,19 @@ import { CreateDeliveryZoneDto } from './dto/delivery-zone.dto/create-delivery-z
 import { UpdateDeliveryZoneDto } from './dto/delivery-zone.dto/update-delivery-zone.dto.js';
 import { FindDeliveryZonesDto } from './dto/delivery-zone.dto/find-delivery-zones.dto.js';
 import { CreateUserAddressDto } from './dto/user-address.dto/create-user-address.dto.js';
-import { Prisma } from '../generated/prisma/client.js';
+import {
+  DeliveryStatus,
+  DeliveryTripStatus,
+  OrderEventType,
+  OrderStatus,
+  Prisma,
+} from '../generated/prisma/client.js';
 import { UpdateUserAddressDto } from './dto/user-address.dto/update-user-address.dto.js';
 import { CreateBranchZoneRateDto } from './dto/branches-zone.dto/create-branch-zone-rate.dto.js';
 import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone-rates.dto.js';
 import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
 import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/find-branch-recommendations.dto.js';
+import { CreateDeliveryTripDto } from './dto/trip.dto/create-delivery-trip.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -845,5 +853,219 @@ export class DeliveryService {
     });
 
     return new Set(drivers.map((driver) => driver.userId)).size;
+  }
+  // start trip
+
+  async createTrip(userId: number, dto: CreateDeliveryTripDto) {
+    // التأكد من صلاحية المستخدم
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            name: true,
+            isActive: true,
+          },
+        },
+        branches: {
+          where: {
+            endedAt: null,
+            branch: { isActive: true },
+          },
+          select: { branchId: true },
+        },
+      },
+    });
+
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    if (
+      !['BRANCH_MANAGER', 'MULTI_BRANCH_MANAGER', 'COMPANY_OWNER'].includes(
+        actor.role.name,
+      )
+    ) {
+      throw new ForbiddenException(
+        'You are not allowed to manage delivery trips',
+      );
+    }
+
+    if (
+      actor.role.name !== 'COMPANY_OWNER' &&
+      !actor.branches.some((branch) => branch.branchId === dto.branchId)
+    ) {
+      throw new ForbiddenException('You are not allowed to access this branch');
+    }
+
+    // تنفيذ العملية داخل Transaction
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const branch = await tx.branch.findUnique({
+              where: { id: dto.branchId },
+              select: { id: true, isActive: true },
+            });
+
+            if (!branch || !branch.isActive) {
+              throw new NotFoundException('Active branch not found');
+            }
+
+            // التأكد من أهلية السائق
+            const driverAssignment = await tx.userBranch.findFirst({
+              where: {
+                userId: dto.driverId,
+                branchId: dto.branchId,
+                endedAt: null,
+                isOnDuty: true,
+                user: {
+                  isActive: true,
+                  role: { isActive: true },
+                  jobTitles: {
+                    some: {
+                      endedAt: null,
+                      jobTitle: {
+                        name: 'DELIVERY_AGENT',
+                        isActive: true,
+                      },
+                    },
+                  },
+                  drivenTrips: {
+                    none: {
+                      status: {
+                        in: [
+                          DeliveryTripStatus.PLANNED,
+                          DeliveryTripStatus.IN_PROGRESS,
+                          DeliveryTripStatus.RETURNING,
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            });
+
+            if (!driverAssignment) {
+              throw new BadRequestException(
+                'Driver is not eligible or already has an active trip',
+              );
+            }
+
+            // التأكد من جاهزية كل الطلبات
+            const orders = await tx.order.findMany({
+              where: {
+                id: { in: dto.orderIds },
+                branchId: dto.branchId,
+                status: OrderStatus.READY_FOR_DELIVERY,
+                delivery: {
+                  is: {
+                    status: DeliveryStatus.WAITING_DRIVER,
+                    tripId: null,
+                  },
+                },
+              },
+              select: {
+                id: true,
+              },
+            });
+
+            if (orders.length !== dto.orderIds.length) {
+              throw new ConflictException(
+                'Some orders are unavailable, not ready, or already assigned',
+              );
+            }
+
+            // إنشاء الرحلة
+            const trip = await tx.deliveryTrip.create({
+              data: {
+                branchId: dto.branchId,
+                driverId: dto.driverId,
+                createdById: actor.id,
+                status: DeliveryTripStatus.PLANNED,
+              },
+            });
+
+            // تعيين الطلبات وترتيبها داخل الرحلة
+            for (const [index, orderId] of dto.orderIds.entries()) {
+              const updated = await tx.delivery.updateMany({
+                where: {
+                  orderId,
+                  tripId: null,
+                  status: DeliveryStatus.WAITING_DRIVER,
+                },
+                data: {
+                  tripId: trip.id,
+                  stopOrder: index + 1,
+                  status: DeliveryStatus.ASSIGNED,
+                },
+              });
+
+              if (updated.count !== 1) {
+                throw new ConflictException(
+                  'An order was assigned to another trip',
+                );
+              }
+
+              await tx.orderEvent.create({
+                data: {
+                  orderId,
+                  actorId: actor.id,
+                  type: OrderEventType.DRIVER_ASSIGNED,
+                  toValue: `Trip ${trip.id}, Driver ${dto.driverId}`,
+                  reason: 'Driver assigned to delivery trip',
+                },
+              });
+            }
+
+            return tx.deliveryTrip.findUnique({
+              where: { id: trip.id },
+              include: {
+                driver: {
+                  select: {
+                    id: true,
+                    name: true,
+                    phone: true,
+                  },
+                },
+                deliveries: {
+                  orderBy: { stopOrder: 'asc' },
+                  include: {
+                    order: {
+                      select: {
+                        id: true,
+                        orderNumber: true,
+                        recipientName: true,
+                        recipientPhone: true,
+                        addressSnapshot: true,
+                        totalAmount: true,
+                        paymentMethod: true,
+                      },
+                    },
+                  },
+                },
+              },
+            });
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
   }
 }
