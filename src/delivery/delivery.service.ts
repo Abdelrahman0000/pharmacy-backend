@@ -34,6 +34,7 @@ import { EmailService } from '../email/email.service.js';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
+import { FailDeliveryDto } from './dto/trip.dto/fail-delivery.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -1673,6 +1674,153 @@ export class DeliveryService {
           throw new ConflictException(
             'A sale already exists for this order or invoice number',
           );
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
+  }
+
+  async failDelivery(userId: number, orderId: number, dto: FailDeliveryDto) {
+    const driver = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            isActive: true,
+          },
+        },
+        jobTitles: {
+          where: {
+            endedAt: null,
+            jobTitle: {
+              name: 'DELIVERY_AGENT',
+              isActive: true,
+            },
+          },
+          select: { id: true },
+        },
+      },
+    });
+
+    if (
+      !driver ||
+      !driver.isActive ||
+      !driver.role.isActive ||
+      driver.jobTitles.length === 0
+    ) {
+      throw new ForbiddenException('You are not an active delivery agent');
+    }
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const delivery = await tx.delivery.findUnique({
+              where: { orderId },
+              include: {
+                trip: true,
+                order: true,
+              },
+            });
+
+            if (!delivery) {
+              throw new NotFoundException('Delivery not found');
+            }
+
+            if (!delivery.trip || delivery.trip.driverId !== userId) {
+              throw new ForbiddenException(
+                'This delivery is not assigned to you',
+              );
+            }
+
+            if (delivery.trip.status !== DeliveryTripStatus.IN_PROGRESS) {
+              throw new ConflictException('Trip is not in progress');
+            }
+
+            const assignment = await tx.userBranch.findFirst({
+              where: {
+                userId,
+                branchId: delivery.trip.branchId,
+                endedAt: null,
+                isOnDuty: true,
+              },
+            });
+
+            if (!assignment) {
+              throw new ForbiddenException(
+                'You are not on duty at this branch',
+              );
+            }
+
+            if (delivery.status !== DeliveryStatus.PICKED_UP) {
+              throw new ConflictException(
+                'Only picked up deliveries can be marked as failed',
+              );
+            }
+
+            if (delivery.order.status !== OrderStatus.OUT_FOR_DELIVERY) {
+              throw new ConflictException('Order is not out for delivery');
+            }
+
+            const now = new Date();
+
+            const updatedDelivery = await tx.delivery.update({
+              where: { id: delivery.id },
+              data: {
+                status: DeliveryStatus.FAILED,
+                failureReason: dto.reason,
+                failureNotes: dto.notes?.trim() || null,
+                failedAt: now,
+                otpHash: null,
+                otpExpiresAt: null,
+              },
+            });
+
+            await tx.order.update({
+              where: { id: orderId },
+              data: {
+                status: OrderStatus.RETURNING,
+              },
+            });
+
+            await tx.orderEvent.create({
+              data: {
+                orderId,
+                actorId: userId,
+                type: OrderEventType.DELIVERY_FAILED,
+                fromValue: OrderStatus.OUT_FOR_DELIVERY,
+                toValue: OrderStatus.RETURNING,
+                reason: [`Delivery failed: ${dto.reason}`, dto.notes?.trim()]
+                  .filter(Boolean)
+                  .join(' - '),
+              },
+            });
+
+            return {
+              message: 'Delivery marked as failed successfully',
+              delivery: updatedDelivery,
+              order: {
+                id: orderId,
+                status: OrderStatus.RETURNING,
+              },
+            };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
         }
 
         throw error;
