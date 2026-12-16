@@ -2344,6 +2344,38 @@ export class DeliveryService {
       try {
         return await this.prisma.$transaction(
           async (tx) => {
+            const driver = await tx.user.findUnique({
+              where: { id: userId },
+              select: {
+                id: true,
+                isActive: true,
+                role: {
+                  select: { isActive: true },
+                },
+                jobTitles: {
+                  where: {
+                    endedAt: null,
+                    jobTitle: {
+                      name: 'DELIVERY_AGENT',
+                      isActive: true,
+                    },
+                  },
+                  select: { id: true },
+                },
+              },
+            });
+
+            if (
+              !driver ||
+              !driver.isActive ||
+              !driver.role.isActive ||
+              driver.jobTitles.length === 0
+            ) {
+              throw new ForbiddenException(
+                'You are not an active delivery agent',
+              );
+            }
+
             const delivery = await tx.delivery.findUnique({
               where: { orderId },
               include: {
@@ -2369,6 +2401,21 @@ export class DeliveryService {
               );
             }
 
+            const assignment = await tx.userBranch.findFirst({
+              where: {
+                userId,
+                branchId: delivery.trip.branchId,
+                endedAt: null,
+                isOnDuty: true,
+              },
+            });
+
+            if (!assignment) {
+              throw new ForbiddenException(
+                'You are not on duty at this branch',
+              );
+            }
+
             if (
               delivery.status !== DeliveryStatus.DELIVERED ||
               delivery.order.status !== OrderStatus.DELIVERED
@@ -2384,27 +2431,45 @@ export class DeliveryService {
               );
             }
 
-            if (delivery.order.paymentStatus === PaymentStatus.COLLECTED) {
+            if (
+              delivery.order.paymentStatus !== PaymentStatus.PENDING ||
+              delivery.cashCollectedAt !== null ||
+              delivery.cashCollectedAmount !== null
+            ) {
               throw new ConflictException('Payment has already been collected');
             }
 
             const now = new Date();
 
-            const [updatedDelivery, updatedOrder] = await Promise.all([
-              tx.delivery.update({
-                where: { id: delivery.id },
-                data: {
-                  cashCollectedAmount: delivery.order.totalAmount,
-                  cashCollectedAt: now,
-                },
-              }),
-              tx.order.update({
-                where: { id: orderId },
-                data: {
-                  paymentStatus: PaymentStatus.COLLECTED,
-                },
-              }),
-            ]);
+            const updatedDelivery = await tx.delivery.updateMany({
+              where: {
+                id: delivery.id,
+                cashCollectedAt: null,
+                cashCollectedAmount: null,
+              },
+              data: {
+                cashCollectedAmount: delivery.order.totalAmount,
+                cashCollectedAt: now,
+              },
+            });
+
+            if (updatedDelivery.count !== 1) {
+              throw new ConflictException('Payment has already been collected');
+            }
+
+            const updatedOrder = await tx.order.updateMany({
+              where: {
+                id: orderId,
+                paymentStatus: PaymentStatus.PENDING,
+              },
+              data: {
+                paymentStatus: PaymentStatus.COLLECTED,
+              },
+            });
+
+            if (updatedOrder.count !== 1) {
+              throw new ConflictException('Payment has already been collected');
+            }
 
             await tx.orderEvent.create({
               data: {
@@ -2417,9 +2482,10 @@ export class DeliveryService {
 
             return {
               message: 'Cash collected successfully',
-              amount: updatedDelivery.cashCollectedAmount,
-              collectedAt: updatedDelivery.cashCollectedAt,
-              order: updatedOrder,
+              amount: delivery.order.totalAmount,
+              collectedAt: now,
+              orderId,
+              paymentStatus: PaymentStatus.COLLECTED,
             };
           },
           {
@@ -2441,89 +2507,184 @@ export class DeliveryService {
 
     throw new ConflictException('Transaction failed. Please try again.');
   }
-
   async completeTrip(userId: number, tripId: number) {
-    return this.prisma.$transaction(
-      async (tx) => {
-        const trip = await tx.deliveryTrip.findUnique({
-          where: { id: tripId },
-          include: {
-            deliveries: {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const driver = await tx.user.findUnique({
+              where: { id: userId },
+              select: {
+                id: true,
+                isActive: true,
+                role: {
+                  select: { isActive: true },
+                },
+                jobTitles: {
+                  where: {
+                    endedAt: null,
+                    jobTitle: {
+                      name: 'DELIVERY_AGENT',
+                      isActive: true,
+                    },
+                  },
+                  select: { id: true },
+                },
+              },
+            });
+
+            if (
+              !driver ||
+              !driver.isActive ||
+              !driver.role.isActive ||
+              driver.jobTitles.length === 0
+            ) {
+              throw new ForbiddenException(
+                'You are not an active delivery agent',
+              );
+            }
+
+            const trip = await tx.deliveryTrip.findUnique({
+              where: { id: tripId },
               include: {
-                order: {
+                deliveries: {
                   include: {
-                    items: {
+                    order: {
                       include: {
-                        allocations: true,
+                        items: {
+                          include: {
+                            allocations: true,
+                          },
+                        },
                       },
                     },
                   },
                 },
               },
-            },
+            });
+
+            if (!trip) {
+              throw new NotFoundException('Trip not found');
+            }
+
+            if (trip.driverId !== userId) {
+              throw new ForbiddenException('You are not assigned to this trip');
+            }
+
+            if (trip.status !== DeliveryTripStatus.RETURNING) {
+              throw new ConflictException('Trip is not returning to branch');
+            }
+
+            const assignment = await tx.userBranch.findFirst({
+              where: {
+                userId,
+                branchId: trip.branchId,
+                endedAt: null,
+                isOnDuty: true,
+              },
+            });
+
+            if (!assignment) {
+              throw new ForbiddenException(
+                'You are not on duty at this branch',
+              );
+            }
+
+            if (trip.deliveries.length === 0) {
+              throw new ConflictException('Trip has no deliveries');
+            }
+
+            for (const delivery of trip.deliveries) {
+              if (delivery.status === DeliveryStatus.DELIVERED) {
+                if (
+                  delivery.order.status !== OrderStatus.DELIVERED ||
+                  delivery.order.paymentStatus !== PaymentStatus.COLLECTED ||
+                  delivery.cashCollectedAt === null ||
+                  delivery.cashCollectedAmount === null
+                ) {
+                  throw new ConflictException(
+                    `Delivery ${delivery.id} requires cash collection`,
+                  );
+                }
+
+                continue;
+              }
+
+              if (delivery.status === DeliveryStatus.RETURNED) {
+                if (delivery.order.status !== OrderStatus.CANCELLED) {
+                  throw new ConflictException(
+                    `Delivery ${delivery.id} order is not cancelled`,
+                  );
+                }
+
+                const allocations = delivery.order.items.flatMap(
+                  (item) => item.allocations,
+                );
+
+                if (
+                  allocations.length === 0 ||
+                  allocations.some(
+                    (allocation) =>
+                      allocation.status !== AllocationStatus.RELEASED ||
+                      allocation.inspectedAt === null ||
+                      allocation.inspectedById === null,
+                  )
+                ) {
+                  throw new ConflictException(
+                    `Delivery ${delivery.id} requires return inspection`,
+                  );
+                }
+
+                continue;
+              }
+
+              throw new ConflictException(
+                `Delivery ${delivery.id} is not finalized`,
+              );
+            }
+
+            const now = new Date();
+
+            const updatedTrip = await tx.deliveryTrip.updateMany({
+              where: {
+                id: tripId,
+                driverId: userId,
+                status: DeliveryTripStatus.RETURNING,
+              },
+              data: {
+                status: DeliveryTripStatus.COMPLETED,
+                completedAt: now,
+              },
+            });
+
+            if (updatedTrip.count !== 1) {
+              throw new ConflictException('Trip has already been completed');
+            }
+
+            return {
+              message: 'Trip completed successfully',
+              tripId,
+              status: DeliveryTripStatus.COMPLETED,
+              completedAt: now,
+            };
           },
-        });
-
-        if (!trip) {
-          throw new NotFoundException('Trip not found');
-        }
-
-        if (trip.driverId !== userId) {
-          throw new ForbiddenException('You are not assigned to this trip');
-        }
-
-        if (trip.status !== DeliveryTripStatus.RETURNING) {
-          throw new ConflictException('Trip is not returning to branch');
-        }
-
-        if (trip.deliveries.length === 0) {
-          throw new ConflictException('Trip has no deliveries');
-        }
-
-        const hasPendingDeliveries = trip.deliveries.some((delivery) => {
-          if (delivery.status === DeliveryStatus.DELIVERED) {
-            return (
-              delivery.order.status !== OrderStatus.DELIVERED ||
-              delivery.order.paymentStatus !== PaymentStatus.COLLECTED ||
-              !delivery.cashCollectedAt
-            );
-          }
-
-          if (delivery.status === DeliveryStatus.RETURNED) {
-            return (
-              delivery.order.status !== OrderStatus.CANCELLED ||
-              delivery.order.items.some((item) =>
-                item.allocations.some(
-                  (allocation) =>
-                    allocation.status !== AllocationStatus.RELEASED ||
-                    allocation.inspectedAt === null,
-                ),
-              )
-            );
-          }
-
-          return true;
-        });
-
-        if (hasPendingDeliveries) {
-          throw new ConflictException(
-            'Some deliveries still require processing',
-          );
-        }
-
-        const now = new Date();
-
-        return tx.deliveryTrip.update({
-          where: { id: tripId },
-          data: {
-            status: DeliveryTripStatus.COMPLETED,
-            completedAt: now,
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
           },
-        });
-      },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-      },
-    );
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
   }
 }
