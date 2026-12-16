@@ -13,20 +13,22 @@ import {
 } from '@nestjs/common';
 
 import { DeliveryService } from './delivery.service.js';
-import { CreateDeliveryZoneDto } from './dto/create-delivery-zone.dto.js';
-import { UpdateDeliveryZoneDto } from './dto/update-delivery-zone.dto.js';
-import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
+import { CreateDeliveryZoneDto } from './dto/delivery-zone.dto/create-delivery-zone.dto.js';
+import { UpdateDeliveryZoneDto } from './dto/delivery-zone.dto/update-delivery-zone.dto.js';
+import { FindDeliveryZonesDto } from './dto/delivery-zone.dto/find-delivery-zones.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
-import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
+import { CreateUserAddressDto } from './dto/user-address.dto/create-user-address.dto.js';
+import { UpdateUserAddressDto } from './dto/user-address.dto/update-user-address.dto.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
 import { Permissions } from '../auth/decorators/permissions.decorator.js';
-import { CreateBranchZoneRateDto } from '../branches/dto/create-branch-zone-rate.dto.js';
-import { FindBranchZoneRatesDto } from './dto/find-branch-zone-rates.dto.js';
+import { CreateBranchZoneRateDto } from './dto/branches-zone.dto/create-branch-zone-rate.dto.js';
+import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone-rates.dto.js';
+import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
   constructor(private readonly deliveryService: DeliveryService) {}
+  // start Deliver Area CRUD
 
   @Get('zones')
   findAllZones(@Query() query: FindDeliveryZonesDto) {
@@ -55,6 +57,8 @@ export class DeliveryController {
   activateZone(@Param('id', ParseIntPipe) id: number) {
     return this.deliveryService.activateZone(id);
   }
+  // Start USER ADRESS CRUD
+
   @UseGuards(JwtAuthGuard)
   @Post('addresses')
   createAddress(
@@ -85,6 +89,8 @@ export class DeliveryController {
   ) {
     return this.deliveryService.deleteAddress(req.user.userId, id);
   }
+  // start BRANCH ZONE CRUD
+
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_BRANCHES')
   @Post('branch-zone-rates')
@@ -94,5 +100,14 @@ export class DeliveryController {
   @Get('branch-zone-rates')
   findAllBranchZoneRates(@Query() dto: FindBranchZoneRatesDto) {
     return this.deliveryService.findAllBranchZoneRates(dto);
+  }
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
+  @Patch('branch-zone-rates/:id')
+  updateBranchZoneRate(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateBranchZoneRateDto,
+  ) {
+    return this.deliveryService.updateBranchZoneRate(id, dto);
   }
 }

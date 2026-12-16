@@ -7,14 +7,15 @@ import {
 
 import { PrismaService } from '../prisma/prisma.service.js';
 import { InventoryService } from '../inventory/inventory.service.js';
-import { CreateDeliveryZoneDto } from './dto/create-delivery-zone.dto.js';
-import { UpdateDeliveryZoneDto } from './dto/update-delivery-zone.dto.js';
-import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
-import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
+import { CreateDeliveryZoneDto } from './dto/delivery-zone.dto/create-delivery-zone.dto.js';
+import { UpdateDeliveryZoneDto } from './dto/delivery-zone.dto/update-delivery-zone.dto.js';
+import { FindDeliveryZonesDto } from './dto/delivery-zone.dto/find-delivery-zones.dto.js';
+import { CreateUserAddressDto } from './dto/user-address.dto/create-user-address.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
-import { CreateBranchZoneRateDto } from '../branches/dto/create-branch-zone-rate.dto.js';
-import { FindBranchZoneRatesDto } from './dto/find-branch-zone-rates.dto.js';
+import { UpdateUserAddressDto } from './dto/user-address.dto/update-user-address.dto.js';
+import { CreateBranchZoneRateDto } from './dto/branches-zone.dto/create-branch-zone-rate.dto.js';
+import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone-rates.dto.js';
+import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -476,6 +477,50 @@ export class DeliveryService {
         zone: true,
       },
       orderBy: [{ branchId: 'asc' }, { zoneId: 'asc' }, { service: 'asc' }],
+    });
+  }
+  async updateBranchZoneRate(id: number, dto: UpdateBranchZoneRateDto) {
+    if (Object.keys(dto).length === 0) {
+      throw new BadRequestException(
+        'At least one field is required to update a rate',
+      );
+    }
+
+    const rate = await this.prisma.branchZoneRate.findUnique({
+      where: { id },
+    });
+
+    if (!rate) {
+      throw new NotFoundException('Branch zone rate not found');
+    }
+
+    const minMinutes = dto.minMinutes ?? rate.minMinutes;
+    const maxMinutes = dto.maxMinutes ?? rate.maxMinutes;
+
+    if (minMinutes !== null && maxMinutes !== null && minMinutes > maxMinutes) {
+      throw new BadRequestException(
+        'minMinutes cannot be greater than maxMinutes',
+      );
+    }
+
+    return this.prisma.branchZoneRate.update({
+      where: { id },
+      data: {
+        ...(dto.fee !== undefined && { fee: dto.fee }),
+        ...(dto.minMinutes !== undefined && {
+          minMinutes: dto.minMinutes,
+        }),
+        ...(dto.maxMinutes !== undefined && {
+          maxMinutes: dto.maxMinutes,
+        }),
+        ...(dto.isActive !== undefined && {
+          isActive: dto.isActive,
+        }),
+      },
+      include: {
+        branch: true,
+        zone: true,
+      },
     });
   }
 }
