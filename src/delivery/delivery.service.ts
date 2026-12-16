@@ -13,6 +13,7 @@ import { FindDeliveryZonesDto } from './dto/find-delivery-zones.dto.js';
 import { CreateUserAddressDto } from './dto/create-user-address.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { UpdateUserAddressDto } from './dto/update-user-address.dto.js';
+import { CreateBranchZoneRateDto } from '../branches/dto/create-branch-zone-rate.dto.js';
 
 @Injectable()
 export class DeliveryService {
@@ -124,6 +125,7 @@ export class DeliveryService {
       orderBy: [{ governorate: 'asc' }, { city: 'asc' }, { name: 'asc' }],
     });
   }
+  // Start USER ADRESS CRUD
   async createAddress(userId: number, dto: CreateUserAddressDto) {
     const maxAttempts = 3;
 
@@ -380,6 +382,84 @@ export class DeliveryService {
 
         throw error;
       }
+    }
+  }
+  // start BRANCH ZONE CRUD
+
+  async createBranchZoneRate(dto: CreateBranchZoneRateDto) {
+    const branch = await this.prisma.branch.findUnique({
+      where: { id: dto.branchId },
+      select: {
+        id: true,
+        isActive: true,
+        deliveryEnabled: true,
+      },
+    });
+
+    if (!branch) {
+      throw new NotFoundException('Branch not found');
+    }
+
+    if (!branch.isActive) {
+      throw new BadRequestException('Branch is not active');
+    }
+
+    if (!branch.deliveryEnabled) {
+      throw new BadRequestException('Delivery is not enabled for this branch');
+    }
+
+    const zone = await this.prisma.deliveryZone.findUnique({
+      where: { id: dto.zoneId },
+      select: {
+        id: true,
+        isActive: true,
+      },
+    });
+
+    if (!zone) {
+      throw new NotFoundException('Delivery zone not found');
+    }
+
+    if (!zone.isActive) {
+      throw new BadRequestException('Delivery zone is not active');
+    }
+
+    if (
+      dto.minMinutes !== undefined &&
+      dto.maxMinutes !== undefined &&
+      dto.minMinutes > dto.maxMinutes
+    ) {
+      throw new BadRequestException(
+        'minMinutes cannot be greater than maxMinutes',
+      );
+    }
+
+    try {
+      return await this.prisma.branchZoneRate.create({
+        data: {
+          branchId: dto.branchId,
+          zoneId: dto.zoneId,
+          service: dto.service,
+          fee: dto.fee,
+          minMinutes: dto.minMinutes,
+          maxMinutes: dto.maxMinutes,
+        },
+        include: {
+          branch: true,
+          zone: true,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'A rate already exists for this branch, zone and service',
+        );
+      }
+
+      throw error;
     }
   }
 }
