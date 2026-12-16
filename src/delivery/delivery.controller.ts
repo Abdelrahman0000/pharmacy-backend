@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -71,5 +72,13 @@ export class DeliveryController {
     @Req() req: { user: { userId: number } },
   ) {
     return this.deliveryService.updateAddress(req.user.userId, id, dto);
+  }
+  @UseGuards(JwtAuthGuard)
+  @Delete('addresses/:id')
+  deleteAddress(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.deleteAddress(req.user.userId, id);
   }
 }

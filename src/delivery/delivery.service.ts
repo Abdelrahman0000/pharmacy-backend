@@ -327,4 +327,59 @@ export class DeliveryService {
       }
     }
   }
+  async deleteAddress(userId: number, addressId: number) {
+    const maxAttempts = 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const address = await tx.userAddress.findFirst({
+              where: {
+                id: addressId,
+                userId,
+              },
+            });
+
+            if (!address) {
+              throw new NotFoundException('Address not found');
+            }
+
+            await tx.userAddress.delete({
+              where: { id: addressId },
+            });
+
+            if (address.isPrimary) {
+              const nextAddress = await tx.userAddress.findFirst({
+                where: { userId },
+                orderBy: { createdAt: 'desc' },
+              });
+
+              if (nextAddress) {
+                await tx.userAddress.update({
+                  where: { id: nextAddress.id },
+                  data: { isPrimary: true },
+                });
+              }
+            }
+
+            return { message: 'Address deleted successfully' };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < maxAttempts
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+  }
 }
