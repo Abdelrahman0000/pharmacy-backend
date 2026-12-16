@@ -1,0 +1,387 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+
+import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  AllocationStatus,
+  DeliveryStatus,
+  OrderEventType,
+  OrderStatus,
+  Prisma,
+} from '../generated/prisma/client.js';
+import { FindOrdersDto } from './dto/find-orders.dto.js';
+
+type Actor = {
+  id: number;
+  role: string;
+  branchIds: number[];
+};
+
+@Injectable()
+export class OrdersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async getActor(userId: number): Promise<Actor> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            name: true,
+            isActive: true,
+          },
+        },
+        branches: {
+          where: {
+            endedAt: null,
+            branch: {
+              isActive: true,
+            },
+          },
+          select: {
+            branchId: true,
+          },
+        },
+      },
+    });
+
+    if (!user || !user.isActive || !user.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    const allowedRoles = [
+      'EMPLOYEE',
+      'BRANCH_MANAGER',
+      'MULTI_BRANCH_MANAGER',
+      'COMPANY_OWNER',
+    ];
+
+    if (!allowedRoles.includes(user.role.name)) {
+      throw new ForbiddenException('You are not allowed to manage orders');
+    }
+
+    return {
+      id: user.id,
+      role: user.role.name,
+      branchIds: user.branches.map((branch) => branch.branchId),
+    };
+  }
+
+  private assertBranchAccess(actor: Actor, branchId: number) {
+    if (actor.role === 'COMPANY_OWNER') {
+      return;
+    }
+
+    if (!actor.branchIds.includes(branchId)) {
+      throw new ForbiddenException('You are not allowed to access this branch');
+    }
+  }
+
+  private getBranchScope(actor: Actor): Prisma.OrderWhereInput {
+    if (actor.role === 'COMPANY_OWNER') {
+      return {};
+    }
+
+    return {
+      branchId: {
+        in: actor.branchIds,
+      },
+    };
+  }
+
+  private async runTransaction<T>(
+    callback: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(callback, {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034' &&
+          attempt < 3
+        ) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
+  }
+
+  async findAll(userId: number, dto: FindOrdersDto) {
+    const actor = await this.getActor(userId);
+
+    const where: Prisma.OrderWhereInput = {
+      ...this.getBranchScope(actor),
+      ...(dto.status && { status: dto.status }),
+    };
+
+    if (dto.branchId !== undefined) {
+      this.assertBranchAccess(actor, dto.branchId);
+      where.branchId = dto.branchId;
+    }
+
+    const skip = (dto.page - 1) * dto.limit;
+
+    const [orders, total] = await this.prisma.$transaction([
+      this.prisma.order.findMany({
+        where,
+        select: {
+          id: true,
+          orderNumber: true,
+          status: true,
+          service: true,
+          paymentStatus: true,
+          subtotal: true,
+          deliveryFee: true,
+          totalAmount: true,
+          recipientName: true,
+          recipientPhone: true,
+          placedAt: true,
+          prepareByAt: true,
+          branch: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          user: {
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+            },
+          },
+          _count: {
+            select: {
+              items: true,
+            },
+          },
+        },
+        skip,
+        take: dto.limit,
+        orderBy: [{ placedAt: 'desc' }, { id: 'desc' }],
+      }),
+
+      this.prisma.order.count({ where }),
+    ]);
+
+    return {
+      data: orders,
+      meta: {
+        total,
+        page: dto.page,
+        limit: dto.limit,
+        totalPages: Math.ceil(total / dto.limit),
+      },
+    };
+  }
+
+  async findOne(userId: number, orderId: number) {
+    const actor = await this.getActor(userId);
+
+    const order = await this.prisma.order.findFirst({
+      where: {
+        id: orderId,
+        ...this.getBranchScope(actor),
+      },
+      include: {
+        branch: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+          },
+        },
+        preparedBy: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        items: {
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                barcode: true,
+              },
+            },
+            allocations: {
+              include: {
+                inventory: {
+                  include: {
+                    batch: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        delivery: {
+          include: {
+            trip: {
+              include: {
+                driver: {
+                  select: {
+                    id: true,
+                    name: true,
+                    phone: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        events: {
+          include: {
+            actor: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+          orderBy: {
+            createdAt: 'asc',
+          },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    return order;
+  }
+
+  async startPreparation(userId: number, orderId: number) {
+    const actor = await this.getActor(userId);
+
+    return this.runTransaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: {
+          id: orderId,
+          ...this.getBranchScope(actor),
+        },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+
+      if (order.status !== OrderStatus.PENDING) {
+        throw new ConflictException(
+          'Only PENDING orders can start preparation',
+        );
+      }
+
+      const now = new Date();
+
+      const updatedOrder = await tx.order.update({
+        where: { id: orderId },
+        data: {
+          status: OrderStatus.PREPARING,
+          preparingAt: now,
+          preparedById: actor.id,
+        },
+      });
+
+      await tx.orderEvent.create({
+        data: {
+          orderId,
+          actorId: actor.id,
+          type: OrderEventType.STATUS_CHANGED,
+          fromValue: OrderStatus.PENDING,
+          toValue: OrderStatus.PREPARING,
+          reason: 'Order preparation started',
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+
+  async markReady(userId: number, orderId: number) {
+    const actor = await this.getActor(userId);
+
+    return this.runTransaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: {
+          id: orderId,
+          ...this.getBranchScope(actor),
+        },
+        include: {
+          delivery: true,
+        },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+
+      if (order.status !== OrderStatus.PREPARING) {
+        throw new ConflictException(
+          'Only PREPARING orders can be marked as ready',
+        );
+      }
+
+      if (order.delivery) {
+        throw new ConflictException(
+          'Delivery record already exists for this order',
+        );
+      }
+
+      const now = new Date();
+
+      const updatedOrder = await tx.order.update({
+        where: { id: orderId },
+        data: {
+          status: OrderStatus.READY_FOR_DELIVERY,
+          readyAt: now,
+        },
+      });
+
+      await tx.delivery.create({
+        data: {
+          orderId,
+          status: DeliveryStatus.WAITING_DRIVER,
+        },
+      });
+
+      await tx.orderEvent.create({
+        data: {
+          orderId,
+          actorId: actor.id,
+          type: OrderEventType.STATUS_CHANGED,
+          fromValue: OrderStatus.PREPARING,
+          toValue: OrderStatus.READY_FOR_DELIVERY,
+          reason: 'Order preparation completed',
+        },
+      });
+
+      return updatedOrder;
+    });
+  }
+}
