@@ -25,6 +25,7 @@ import { CreateBranchZoneRateDto } from './dto/branches-zone.dto/create-branch-z
 import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone-rates.dto.js';
 import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
 import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/find-branch-recommendations.dto.js';
+import { CreateDeliveryTripDto } from './dto/trip.dto/create-delivery-trip.dto.js';
 
 @Controller('delivery')
 export class DeliveryController {
@@ -119,5 +120,14 @@ export class DeliveryController {
     @Req() req: { user: { userId: number } },
   ) {
     return this.deliveryService.findBranchRecommendations(req.user.userId, dto);
+  }
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
+  @Post('trips')
+  createTrip(
+    @Body() dto: CreateDeliveryTripDto,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.createTrip(req.user.userId, dto);
   }
 }
