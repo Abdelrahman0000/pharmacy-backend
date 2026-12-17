@@ -2034,7 +2034,7 @@ export class DeliveryService {
                 id: true,
                 isActive: true,
                 role: {
-                  select: { isActive: true, name: true },
+                  select: { isActive: true },
                 },
               },
             });
@@ -2096,7 +2096,7 @@ export class DeliveryService {
               },
             });
 
-            if (!assignment && receiver.role.name !== 'COMPANY_OWNER') {
+            if (!assignment) {
               throw new ForbiddenException(
                 'You are not on duty at this branch',
               );
@@ -2186,7 +2186,7 @@ export class DeliveryService {
               select: {
                 id: true,
                 isActive: true,
-                role: { select: { isActive: true, name: true } },
+                role: { select: { isActive: true } },
               },
             });
 
@@ -2249,7 +2249,7 @@ export class DeliveryService {
               },
             });
 
-            if (!assignment && employee.role.name !== 'COMPANY_OWNER') {
+            if (!assignment) {
               throw new ForbiddenException(
                 'You are not on duty at this branch',
               );
