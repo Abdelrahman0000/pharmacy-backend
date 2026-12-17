@@ -37,7 +37,6 @@ export class UsersService {
       select: {
         id: true,
         name: true,
-        address: true,
         email: true,
         phone: true,
         isActive: true,
@@ -62,7 +61,6 @@ export class UsersService {
       select: {
         id: true,
         name: true,
-        address: true,
         email: true,
         phone: true,
         isActive: true,
@@ -107,7 +105,6 @@ export class UsersService {
       select: {
         id: true,
         name: true,
-        address: true,
         email: true,
         phone: true,
         isActive: true,
