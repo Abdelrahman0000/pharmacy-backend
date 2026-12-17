@@ -1309,6 +1309,7 @@ export class DeliveryService {
               include: {
                 deliveries: {
                   orderBy: { stopOrder: 'asc' },
+                  omit: { otpHash: true },
                   include: {
                     order: {
                       select: {
