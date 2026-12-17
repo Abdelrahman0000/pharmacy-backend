@@ -1429,6 +1429,12 @@ export class DeliveryService {
    * Re-sends the delivery OTP for a single stop of a running trip. Used when
    * the customer never received the first e-mail. The attempt counter is left
    * untouched so a resend cannot be used to bypass the five-try limit.
+   *
+   * The new hash is committed before the e-mail goes out, so a failed send is
+   * not a no-op: the code the customer already holds stops working, the OTP
+   * attempt counter is untouched, and the cooldown stamp is rolled back to its
+   * previous value so the driver can retry immediately. The 503 message says
+   * exactly that to the driver.
    */
   async resendDeliveryOtp(userId: number, orderId: number) {
     const driver = await this.prisma.user.findUnique({
@@ -1611,7 +1617,7 @@ export class DeliveryService {
           }
 
           throw new ServiceUnavailableException(
-            'Failed to send the delivery OTP email. Please try again',
+            'Failed to send the new OTP. The previous code is no longer valid, please try again',
           );
         }
 
