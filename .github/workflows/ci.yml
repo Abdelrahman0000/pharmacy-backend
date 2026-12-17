@@ -5,6 +5,9 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    # `labeled` lets a maintainer opt into the E2E job with the run-e2e label
+    # without pushing a commit.
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
 
@@ -95,15 +98,19 @@ jobs:
       - name: Unit tests
         run: npm test
 
-  # E2E runs only when an isolated database and every required environment
-  # variable are available. Enable it by setting the repository variable
-  # ENABLE_E2E=true and providing the secrets listed in the preflight step.
-  # The Postgres service below is ephemeral and never a production database.
+  # E2E runs against the ephemeral Postgres service container below and nothing
+  # else. It stays off unless a maintainer opts in with the repository variable
+  # ENABLE_E2E=true, or labels a pull request "run-e2e".
+  #
+  # TEST_DATABASE_URL is *defined* here for that throwaway container. It is not
+  # a secret, is not read from any external system, and is never treated as an
+  # externally verified value. The preflight below proves the target is local
+  # and named pharmacy_test_db before anything connects to it.
   e2e:
     name: E2E (isolated Postgres)
-    if: ${{ vars.ENABLE_E2E == 'true' }}
+    if: ${{ vars.ENABLE_E2E == 'true' || contains(github.event.pull_request.labels.*.name, 'run-e2e') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16-alpine
@@ -120,12 +127,57 @@ jobs:
           --health-retries 20
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
+      # Required to boot the app: AuthModule and JwtStrategy call getOrThrow.
       JWT_SECRET: ${{ secrets.JWT_SECRET }}
       JWT_EXPIRES_IN: 1h
+      # Read lazily by email/OTP code paths, so only needed by tests that
+      # exercise them. Absence is reported, not treated as a configuration
+      # error for the current suite.
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
       DELIVERY_OTP_SECRET: ${{ secrets.DELIVERY_OTP_SECRET }}
     steps:
+      # Cheap validation first: no checkout, no install.
+      - name: Validate E2E prerequisites
+        run: |
+          set -euo pipefail
+
+          missing=0
+          for name in JWT_SECRET JWT_EXPIRES_IN; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::E2E requires $name. The application cannot boot without it."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Refusing to run E2E with incomplete configuration."
+            exit 1
+          fi
+
+          target="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); print(p.hostname or "", p.path.lstrip("/"))' "$TEST_DATABASE_URL")"
+          host="${target%% *}"
+          db="${target##* }"
+          case "$host" in
+            127.0.0.1|localhost|::1) ;;
+            *)
+              echo "::error::Refusing non-local database host '$host'. E2E may only use the ephemeral service container."
+              exit 1
+              ;;
+          esac
+          if [ "$db" != "pharmacy_test_db" ]; then
+            echo "::error::Refusing database '$db'. E2E may only use pharmacy_test_db."
+            exit 1
+          fi
+
+          for name in RESEND_API_KEY FRONTEND_URL DELIVERY_OTP_SECRET; do
+            if [ -n "${!name:-}" ]; then
+              echo "$name: provided"
+            else
+              echo "$name: not provided (only needed by email/OTP tests)"
+            fi
+          done
+          echo "E2E prerequisites OK: host=$host database=$db"
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -143,20 +195,31 @@ jobs:
       - name: Generate Prisma Client
         run: npx prisma generate --config prisma7.config.ts
 
-      - name: Verify required environment
+      # The suite needs a schema. prisma/migrations is the source of truth and
+      # `migrate deploy` is the non-interactive command for CI.
+      - name: Verify migrations are present
         run: |
-          missing=0
-          for name in TEST_DATABASE_URL JWT_SECRET RESEND_API_KEY FRONTEND_URL DELIVERY_OTP_SECRET; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Required environment variable is empty: $name"
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
-            echo "::error::E2E requires all of the above. Refusing to run with partial configuration."
+          set -euo pipefail
+          if [ ! -f prisma/migrations/migration_lock.toml ]; then
+            echo "::error::prisma/migrations/migration_lock.toml is missing; E2E cannot build a schema."
             exit 1
           fi
-          echo "All required environment variables are present."
+          count="$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l)"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No migration directories found; E2E cannot build a schema."
+            exit 1
+          fi
+          echo "Found $count migrations."
+
+      - name: Apply migrations to the ephemeral test database
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate deploy --config prisma7.config.ts
+
+      - name: Verify the test schema is up to date
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate status --config prisma7.config.ts
 
       - name: E2E tests
         run: npm run test:e2e
