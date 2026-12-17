@@ -26,6 +26,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         role: {
           select: {
             name: true,
+            isActive: true,
           },
         },
         branches: {
@@ -41,6 +42,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!user || !user.isActive) {
       throw new UnauthorizedException();
+    }
+
+    if (!user.role.isActive) {
+      throw new UnauthorizedException('Role is deactivated');
     }
 
     return {
