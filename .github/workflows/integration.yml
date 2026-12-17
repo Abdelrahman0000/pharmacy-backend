@@ -1,0 +1,112 @@
+name: Integration tests
+
+# Runs the database-backed suite. Kept as its own workflow so it can land
+# independently of the rest of the pipeline.
+#
+# The job is a no-op while `test/integration` is absent, so merging this file
+# before the suite exists does not turn every pull request red.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Integration (Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pharmacy_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pharmacy_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Throwaway service container: no external system is involved, and the
+      # preflight below refuses anything that is not loopback.
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
+      # Test-only values so the application can boot. The suite overrides any
+      # of these it needs and never sends a real email.
+      JWT_SECRET: ci-integration-jwt-secret
+      JWT_EXPIRES_IN: 1h
+      RESEND_API_KEY: re_ci_placeholder
+      FRONTEND_URL: http://localhost:3001
+      DELIVERY_OTP_SECRET: ci-integration-otp-secret
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Refuse a non-local test database
+        run: |
+          set -euo pipefail
+          target="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); print(p.hostname or "", p.path.lstrip("/"))' "$TEST_DATABASE_URL")"
+          host="${target%% *}"
+          db="${target##* }"
+          case "$host" in
+            127.0.0.1|localhost|::1) ;;
+            *) echo "::error::Refusing non-local database host '$host'."; exit 1 ;;
+          esac
+          if [ "$db" != "pharmacy_test_db" ]; then
+            echo "::error::Refusing database '$db'; the suite truncates tables."
+            exit 1
+          fi
+
+      - name: Skip when the suite is not present yet
+        id: suite
+        run: |
+          if [ -d test/integration ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No test/integration directory on this commit; nothing to run."
+          fi
+
+      - name: Install dependencies
+        if: steps.suite.outputs.present == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        if: steps.suite.outputs.present == 'true'
+        run: npx prisma generate --config prisma7.config.ts
+
+      - name: Apply migrations to the test database
+        if: steps.suite.outputs.present == 'true'
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate deploy --config prisma7.config.ts
+
+      - name: Verify the schema is current
+        if: steps.suite.outputs.present == 'true'
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate status --config prisma7.config.ts
+
+      - name: Run the integration suite
+        if: steps.suite.outputs.present == 'true'
+        run: npm run test:integration
