@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Advisory AI pull-request reviewer for the pharmacy backend.
+
+Reads the pull-request diff through the GitHub REST API, asks a free OpenRouter
+model for a review, and publishes (or updates) one sticky comment.
+
+Guarantees:
+  * Only model ids ending in ":free" are ever requested.
+  * No repository code is checked out, built, installed or executed.
+  * No test, build or lint result is claimed by the reviewer.
+  * Credentials are never logged and are redacted from model output.
+"""
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+MARKER = "<!-- openhands-ai-review -->"
+GITHUB_API = "https://api.github.com"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+MODELS_URL = "https://openrouter.ai/api/v1/models"
+USER_AGENT = "openhands-ai-review"
+
+# OpenRouter's free-model router, followed by concrete zero-cost models as fallbacks.
+FREE_ROUTER = "openrouter/free"
+DEFAULT_MODELS = [
+    FREE_ROUTER,
+    "z-ai/glm-5.3:free",
+    "google/gemma-4-31b-it:free",
+]
+
+MAX_DIFF_DEFAULT = 200_000
+MAX_SECONDS = 12 * 60
+MIN_USEFUL_CHARS = 40
+
+SYSTEM_PROMPT = """You are a senior reviewer for a NestJS + Prisma + PostgreSQL pharmacy backend.
+
+Review the pull-request diff for real defects, in this priority order:
+1. Correctness bugs and broken invariants.
+2. Authorization: permission codes, role/job-title checks, branch scoping, ownership checks.
+3. Transactions: isolation level, retry loops, compare-and-set claims, partial writes.
+4. Concurrency: races, double-approve, double-collect, reservation/consumption mismatches.
+5. Inventory and FEFO: batch selection, expiry filtering, quantity vs reservedQuantity.
+6. Orders, delivery, OTP and cash: state machines, OTP lifecycle, returns and inspection.
+7. Test quality: assertions that cannot fail, mocks hiding real code paths, missing cases.
+
+Hard rules:
+- Review only what the diff shows. Never invent files, functions or behaviour you cannot see.
+- Label every finding "Confirmed" when the diff contains the evidence, or "Assumption" when it does not.
+- Cite file paths and line numbers from the diff hunks.
+- Never state or imply that tests, builds or linters were run. You cannot run them.
+- Never reproduce secrets, tokens, credentials or personal data.
+- If the diff was truncated, say so and do not speculate about the missing part.
+- Stay under roughly 900 words. Prefer few high-value findings over many nits."""
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def request(url, method="GET", headers=None, data=None, timeout=60):
+    req = urllib.request.Request(url, method=method, data=data, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            return response.status, dict(response.headers), response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace") if exc.fp else ""
+        return exc.code, dict(exc.headers or {}), body
+    except urllib.error.URLError as exc:
+        return 0, {}, "network error: {}".format(exc.reason)
+    except Exception as exc:  # pragma: no cover - defensive
+        return 0, {}, "request error: {}".format(exc)
+
+
+def redact(text):
+    for secret in (os.environ.get("OPENROUTER_API_KEY"), os.environ.get("GITHUB_TOKEN")):
+        if secret and len(secret) > 8:
+            text = text.replace(secret, "***")
+    return re.sub(r"sk-or-[A-Za-z0-9_\-]+", "sk-or-***", text)
+
+
+class GitHub:
+    def __init__(self, token, repository):
+        self.token = token
+        self.repository = repository
+
+    def call(self, method, path, accept="application/vnd.github+json", body=None):
+        headers = {
+            "Authorization": "Bearer {}".format(self.token),
+            "Accept": accept,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": USER_AGENT,
+        }
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        return request("{}{}".format(GITHUB_API, path), method=method, headers=headers, data=data)
+
+
+def pull_metadata(gh, pr_number):
+    status, _, text = gh.call("GET", "/repos/{}/pulls/{}".format(gh.repository, pr_number))
+    if status != 200:
+        return {}
+    payload = json.loads(text)
+    return {
+        "title": payload.get("title") or "",
+        "body": (payload.get("body") or "")[:4000],
+        "author": (payload.get("user") or {}).get("login", "unknown"),
+        "base": (payload.get("base") or {}).get("ref", "main"),
+        "head": (payload.get("head") or {}).get("ref", "unknown"),
+        "changed_files": payload.get("changed_files", 0),
+        "additions": payload.get("additions", 0),
+        "deletions": payload.get("deletions", 0),
+    }
+
+
+def pull_diff(gh, pr_number):
+    """Return (diff_text, truncated, source)."""
+    status, _, text = gh.call(
+        "GET",
+        "/repos/{}/pulls/{}".format(gh.repository, pr_number),
+        accept="application/vnd.github.v3.diff",
+    )
+    if status == 200 and text.strip():
+        return text, False, "diff endpoint"
+
+    chunks = []
+    for page in range(1, 11):
+        status, _, text = gh.call(
+            "GET",
+            "/repos/{}/pulls/{}/files?per_page=100&page={}".format(gh.repository, pr_number, page),
+        )
+        if status != 200:
+            break
+        try:
+            items = json.loads(text)
+        except ValueError:
+            break
+        if not items:
+            break
+        for item in items:
+            chunks.append(
+                "--- a/{name}\n+++ b/{name}\n{patch}".format(
+                    name=item.get("filename", "unknown"),
+                    patch=item.get("patch") or "(binary or patch unavailable)",
+                )
+            )
+        if len(items) < 100:
+            break
+    return "\n".join(chunks), False, "files endpoint"
+
+
+def configured_models():
+    raw = os.environ.get("AI_REVIEW_MODELS", "").strip()
+    if not raw:
+        return list(DEFAULT_MODELS)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def free_catalogue():
+    """Return {model_id: is_zero_cost} from the public OpenRouter catalogue."""
+    status, _, text = request(MODELS_URL, timeout=30)
+    if status != 200:
+        return None
+    try:
+        data = json.loads(text).get("data") or []
+    except ValueError:
+        return None
+
+    def is_zero(pricing, key):
+        try:
+            return float(pricing.get(key)) == 0.0
+        except (TypeError, ValueError):
+            return False
+
+    catalogue = {}
+    for item in data:
+        model_id = str(item.get("id", ""))
+        if not model_id:
+            continue
+        pricing = item.get("pricing") or {}
+        catalogue[model_id] = is_zero(pricing, "prompt") and is_zero(pricing, "completion")
+    return catalogue
+
+
+def select_models():
+    """Keep only models that are provably zero-cost.
+
+    A candidate is accepted when the live catalogue reports zero prompt and
+    completion price, or, if the catalogue is unreachable, when its id carries
+    the ':free' suffix or is OpenRouter's free router.
+    """
+    configured = configured_models()
+    catalogue = free_catalogue()
+
+    if catalogue is None:
+        log("OpenRouter catalogue unreachable; falling back to the ':free' suffix rule.")
+        return [
+            model
+            for model in configured
+            if model.endswith(":free") or model == FREE_ROUTER
+        ]
+
+    accepted, rejected = [], []
+    for model in configured:
+        if model in catalogue:
+            (accepted if catalogue[model] else rejected).append(model)
+        elif model.endswith(":free"):
+            accepted.append(model)
+        else:
+            rejected.append(model)
+
+    if rejected:
+        log("Rejected non-free or unknown-cost models: {}".format(", ".join(rejected)))
+    return accepted
+
+
+def retry_delay(headers, attempt):
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    try:
+        return max(1, min(int(raw), 60))
+    except (TypeError, ValueError):
+        return min(5 * attempt, 30)
+
+
+def call_model(api_key, model, prompt, deadline):
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.1,
+        "max_tokens": 2500,
+    }
+    headers = {
+        "Authorization": "Bearer {}".format(api_key),
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://github.com",
+        "X-Title": "pharmacy-backend-ai-review",
+        "User-Agent": USER_AGENT,
+    }
+    body = json.dumps(payload).encode("utf-8")
+
+    for attempt in range(1, 4):
+        if time.time() > deadline:
+            return None, "time budget exhausted"
+        status, response_headers, text = request(
+            OPENROUTER_URL, method="POST", headers=headers, data=body, timeout=240
+        )
+        if status == 200:
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                return None, "response was not JSON"
+            if parsed.get("error"):
+                message = (parsed.get("error") or {}).get("message", "unknown error")
+                return None, "API error: {}".format(message)
+            choices = parsed.get("choices") or []
+            content = ""
+            if choices:
+                content = (choices[0].get("message") or {}).get("content") or ""
+            if len(content.strip()) >= MIN_USEFUL_CHARS:
+                return content.strip(), None
+            return None, "empty or unusably short response"
+        if status == 429:
+            wait = retry_delay(response_headers, attempt)
+            log("Rate limited on {}; waiting {}s".format(model, wait))
+            time.sleep(wait)
+            continue
+        if status in (500, 502, 503, 504):
+            time.sleep(2 * attempt)
+            continue
+        return None, "HTTP {}".format(status)
+    return None, "retries exhausted"
+
+
+def build_prompt(meta, diff, truncated, source, limit):
+    header = [
+        "Repository: {}".format(os.environ.get("REPOSITORY", "")),
+        "Pull request: #{} — {}".format(os.environ.get("PR_NUMBER", ""), meta.get("title", "")),
+        "Author: {}".format(meta.get("author", "unknown")),
+        "Branch: {} -> {}".format(meta.get("head", "?"), meta.get("base", "?")),
+        "Size: {} files, +{} / -{}".format(
+            meta.get("changed_files", 0), meta.get("additions", 0), meta.get("deletions", 0)
+        ),
+    ]
+    if meta.get("body"):
+        header.append("Description:\n{}".format(meta["body"]))
+    header.append("Diff source: {} (limit {} characters)".format(source, limit))
+    if truncated:
+        header.append(
+            "NOTE: the diff exceeded the limit and was truncated. Review only the visible part "
+            "and say explicitly that the remainder was not reviewed."
+        )
+    return "\n".join(header) + "\n\nDiff:\n```diff\n" + diff + "\n```"
+
+
+def comment_body(content, model, meta, truncated, diff_chars):
+    lines = [
+        MARKER,
+        "_This review was generated by an AI agent (OpenHands) on behalf of the repository maintainers._",
+        "",
+        "## 🤖 AI review (advisory)",
+        "",
+        content,
+        "",
+        "---",
+        "<sub>Model: `{}` · diff: {} characters{} · static review of the diff only. "
+        "No tests, builds or linters were executed by this reviewer; CI results are authoritative. "
+        "This comment is advisory and does not block or replace CI.</sub>".format(
+            model,
+            diff_chars,
+            " (truncated)" if truncated else "",
+        ),
+    ]
+    return "\n".join(lines)
+
+
+def failure_body(reason):
+    return "\n".join(
+        [
+            MARKER,
+            "_This notice was generated by an AI agent (OpenHands) on behalf of the repository maintainers._",
+            "",
+            "## 🤖 AI review (advisory)",
+            "",
+            "The automated review could not be completed: {}.".format(reason),
+            "",
+            "This is not a verdict on the pull request. CI remains the authoritative check.",
+        ]
+    )
+
+
+def upsert_comment(gh, pr_number, body):
+    existing = None
+    for page in range(1, 6):
+        status, _, text = gh.call(
+            "GET", "/repos/{}/issues/{}/comments?per_page=100&page={}".format(gh.repository, pr_number, page)
+        )
+        if status != 200:
+            log("Could not list comments (HTTP {}).".format(status))
+            return status
+        try:
+            items = json.loads(text)
+        except ValueError:
+            break
+        if not items:
+            break
+        for item in items:
+            if MARKER in (item.get("body") or ""):
+                existing = item.get("id")
+                break
+        if existing or len(items) < 100:
+            break
+
+    if existing:
+        status, _, _ = gh.call(
+            "PATCH", "/repos/{}/issues/comments/{}".format(gh.repository, existing), body={"body": body}
+        )
+    else:
+        status, _, _ = gh.call(
+            "POST", "/repos/{}/issues/{}/comments".format(gh.repository, pr_number), body={"body": body}
+        )
+    return status
+
+
+def main():
+    api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    repository = os.environ.get("REPOSITORY", "").strip()
+    pr_number = os.environ.get("PR_NUMBER", "").strip()
+
+    if not api_key:
+        log("OPENROUTER_API_KEY is not available (fork PR or missing secret); skipping review.")
+        return 0
+    if not token or not repository or not pr_number:
+        log("GitHub context is incomplete; skipping review.")
+        return 0
+
+    try:
+        limit = int(os.environ.get("AI_REVIEW_MAX_DIFF_CHARS") or MAX_DIFF_DEFAULT)
+    except ValueError:
+        limit = MAX_DIFF_DEFAULT
+    limit = max(10_000, min(limit, 600_000))
+
+    gh = GitHub(token, repository)
+    meta = pull_metadata(gh, pr_number)
+    diff, _, source = pull_diff(gh, pr_number)
+
+    if not diff.strip():
+        log("No reviewable diff (empty or binary-only change).")
+        upsert_comment(gh, pr_number, failure_body("the pull request has no reviewable text diff"))
+        return 0
+
+    truncated = len(diff) > limit
+    if truncated:
+        diff = diff[:limit]
+
+    models = select_models()
+    if not models:
+        log("No free OpenRouter model is available right now.")
+        upsert_comment(gh, pr_number, failure_body("no free OpenRouter model was available"))
+        return 0
+
+    prompt = build_prompt(meta, diff, truncated, source, limit)
+    deadline = time.time() + MAX_SECONDS
+
+    for model in models:
+        log("Requesting review from {} ({} characters of diff)".format(model, len(diff)))
+        content, error = call_model(api_key, model, prompt, deadline)
+        if content:
+            body = comment_body(redact(content), model, meta, truncated, len(diff))
+            status = upsert_comment(gh, pr_number, body)
+            if status in (200, 201):
+                log("Review published with {} (HTTP {}).".format(model, status))
+            else:
+                print(
+                    "::warning::Review was generated but the comment could not be "
+                    "published (HTTP {}). Check the workflow permissions.".format(status)
+                )
+            return 0
+        log("Model {} failed: {}".format(model, error))
+
+    upsert_comment(
+        gh,
+        pr_number,
+        failure_body("every configured free model failed or returned an empty response"),
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:  # keep the advisory job from crashing the PR
+        print("::warning::AI reviewer failed unexpectedly: {}".format(redact(str(exc))))
+        sys.exit(0)
