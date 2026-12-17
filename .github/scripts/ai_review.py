@@ -28,14 +28,16 @@ USER_AGENT = "openhands-ai-review"
 # OpenRouter's free-model router, followed by concrete zero-cost models as fallbacks.
 FREE_ROUTER = "openrouter/free"
 DEFAULT_MODELS = [
-    FREE_ROUTER,
-    "z-ai/glm-5.3:free",
     "google/gemma-4-31b-it:free",
+    "z-ai/glm-5.3:free",
+    "recursive/flint-v1.1:free",
+    FREE_ROUTER,
 ]
 
 MAX_DIFF_DEFAULT = 200_000
 MAX_SECONDS = 12 * 60
 MIN_USEFUL_CHARS = 40
+MAX_TOKENS = 6000
 
 SYSTEM_PROMPT = """You are a senior reviewer for a NestJS + Prisma + PostgreSQL pharmacy backend.
 
@@ -223,21 +225,26 @@ def select_models():
 def retry_delay(headers, attempt):
     raw = headers.get("Retry-After") or headers.get("retry-after")
     try:
-        return max(1, min(int(raw), 60))
+        return max(1, min(int(raw), 30))
     except (TypeError, ValueError):
-        return min(5 * attempt, 30)
+        return min(10 * attempt, 30)
+
+
+def message_text(message):
+    """Free providers return either a string or a list of content parts."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type", "text") == "text":
+                parts.append(part.get("text") or "")
+        return "".join(parts)
+    return ""
 
 
 def call_model(api_key, model, prompt, deadline):
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
-        "temperature": 0.1,
-        "max_tokens": 2500,
-    }
     headers = {
         "Authorization": "Bearer {}".format(api_key),
         "Content-Type": "application/json",
@@ -245,14 +252,32 @@ def call_model(api_key, model, prompt, deadline):
         "X-Title": "pharmacy-backend-ai-review",
         "User-Agent": USER_AGENT,
     }
-    body = json.dumps(payload).encode("utf-8")
+    max_tokens = MAX_TOKENS
+    last_error = "no attempt made"
 
     for attempt in range(1, 4):
         if time.time() > deadline:
             return None, "time budget exhausted"
+
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.1,
+            "max_tokens": max_tokens,
+            # Keeps reasoning models from spending the whole budget on thinking.
+            "reasoning": {"effort": "low"},
+        }
         status, response_headers, text = request(
-            OPENROUTER_URL, method="POST", headers=headers, data=body, timeout=240
+            OPENROUTER_URL,
+            method="POST",
+            headers=headers,
+            data=json.dumps(payload).encode("utf-8"),
+            timeout=240,
         )
+
         if status == 200:
             try:
                 parsed = json.loads(text)
@@ -262,22 +287,35 @@ def call_model(api_key, model, prompt, deadline):
                 message = (parsed.get("error") or {}).get("message", "unknown error")
                 return None, "API error: {}".format(message)
             choices = parsed.get("choices") or []
-            content = ""
-            if choices:
-                content = (choices[0].get("message") or {}).get("content") or ""
-            if len(content.strip()) >= MIN_USEFUL_CHARS:
-                return content.strip(), None
-            return None, "empty or unusably short response"
+            choice = choices[0] if choices else {}
+            body = message_text(choice.get("message") or {}).strip()
+            if len(body) >= MIN_USEFUL_CHARS:
+                return body, None
+
+            finish = choice.get("finish_reason")
+            usage = parsed.get("usage") or {}
+            last_error = "empty response (finish_reason={}, completion_tokens={})".format(
+                finish, usage.get("completion_tokens")
+            )
+            if finish == "length" and attempt < 3:
+                max_tokens = min(max_tokens * 2, 32000)
+                log("Output truncated on {}; retrying with max_tokens={}".format(model, max_tokens))
+                continue
+            return None, last_error
+
         if status == 429:
             wait = retry_delay(response_headers, attempt)
             log("Rate limited on {}; waiting {}s".format(model, wait))
+            last_error = "rate limited"
             time.sleep(wait)
             continue
         if status in (500, 502, 503, 504):
+            last_error = "HTTP {}".format(status)
             time.sleep(2 * attempt)
             continue
         return None, "HTTP {}".format(status)
-    return None, "retries exhausted"
+
+    return None, last_error
 
 
 def build_prompt(meta, diff, truncated, source, limit):
