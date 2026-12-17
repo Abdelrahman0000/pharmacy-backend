@@ -21,34 +21,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  context:
-    name: Context
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "repo=${{ github.repository }}"
-          echo "head=${{ github.event.pull_request.head.repo.full_name }}"
-          echo "fork=${{ github.event.pull_request.head.repo.fork }}"
-          echo "draft=${{ github.event.pull_request.draft }}"
-          echo "action=${{ github.event.action }}"
-          echo "cond_repo=${{ github.event.pull_request.head.repo.full_name == github.repository }}"
-          echo "cond_notdraft=${{ !github.event.pull_request.draft }}"
-          echo "cond_notfork=${{ github.event.pull_request.head.repo.fork == false }}"
-
   ai-review:
     name: Advisory review
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.fork == false }}
+    if: ${{ github.event.pull_request.head.repo.fork == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Report trigger context
-        run: |
-          echo "repository=${{ github.repository }}"
-          echo "head_repo=${{ github.event.pull_request.head.repo.full_name }}"
-          echo "is_fork=${{ github.event.pull_request.head.repo.fork }}"
-          echo "draft=${{ github.event.pull_request.draft }}"
-          echo "action=${{ github.event.action }}"
-
       - name: Checkout reviewer script
         uses: actions/checkout@v4
         with:
