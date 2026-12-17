@@ -23,6 +23,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         id: true,
         isActive: true,
         roleId: true,
+        role: {
+          select: {
+            name: true,
+          },
+        },
         branches: {
           where: {
             endedAt: null,
@@ -41,6 +46,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return {
       userId: user.id,
       roleId: user.roleId,
+      role: user.role.name,
       branchIds: user.branches.map((branch) => branch.branchId),
     };
   }

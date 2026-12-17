@@ -22,12 +22,12 @@ export class UsersController {
   async findAllUsers(
     @Req()
     req: {
-      user: { userId: number; roleId: number; branchIds: number[] };
+      user: { userId: number; role: string; branchIds: number[] };
     },
   ) {
     return this.usersService.findAllUsers(
       req.user.userId,
-      req.user.roleId,
+      req.user.role,
       req.user.branchIds,
     );
   }
@@ -44,13 +44,13 @@ export class UsersController {
     @Param('id', ParseIntPipe) id: number,
     @Req()
     req: {
-      user: { userId: number; roleId: number; branchIds: number[] };
+      user: { userId: number; role: string; branchIds: number[] };
     },
   ) {
     return this.usersService.findUserById(
       id,
       req.user.userId,
-      req.user.roleId,
+      req.user.role,
       req.user.branchIds,
     );
   }

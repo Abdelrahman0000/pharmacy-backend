@@ -4,6 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  COMPANY_WIDE_ROLE,
+  USER_MANAGEMENT_ROLES,
+} from '../auth/role-names.js';
 
 @Injectable()
 export class UsersService {
@@ -11,15 +15,15 @@ export class UsersService {
 
   async findAllUsers(
     requestingUserId: number,
-    roleId: number,
+    role: string,
     branchIds: number[],
   ) {
-    if (roleId !== 3 && roleId !== 4 && roleId !== 5) {
+    if (!USER_MANAGEMENT_ROLES.includes(role)) {
       throw new ForbiddenException('You do not have permission to view users');
     }
 
     const where =
-      roleId === 5
+      role === COMPANY_WIDE_ROLE
         ? {}
         : {
             branches: {
@@ -78,15 +82,15 @@ export class UsersService {
   async findUserById(
     id: number,
     requestingUserId: number,
-    roleId: number,
+    role: string,
     branchIds: number[],
   ) {
-    if (roleId !== 3 && roleId !== 4 && roleId !== 5) {
+    if (!USER_MANAGEMENT_ROLES.includes(role)) {
       throw new ForbiddenException('You do not have permission to view users');
     }
 
     const where =
-      roleId === 5
+      role === COMPANY_WIDE_ROLE
         ? { id: id }
         : {
             id: id,
