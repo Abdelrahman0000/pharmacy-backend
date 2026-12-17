@@ -180,6 +180,15 @@ export class DeliveryController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Patch('orders/:orderId/resend-otp')
+  resendDeliveryOtp(
+    @Param('orderId', ParseIntPipe) orderId: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.resendDeliveryOtp(req.user.userId, orderId);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Patch('trips/:id/return')
   returnTripToBranch(
     @Param('id', ParseIntPipe) id: number,

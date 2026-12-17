@@ -3,7 +3,9 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 
@@ -43,8 +45,22 @@ import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
 /** Maximum number of deliveries a single trip may carry. */
 export const MAX_STOPS_PER_TRIP = 10;
 
+export type OtpEmailItem = {
+  email: string;
+  otp: string;
+  orderNumber: string;
+  orderId: number;
+};
+
+export type OtpEmailFailure = {
+  orderId: number;
+  orderNumber: string;
+};
+
 @Injectable()
 export class DeliveryService {
+  private readonly logger = new Logger(DeliveryService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly inventoryService: InventoryService,
@@ -1245,11 +1261,7 @@ export class DeliveryService {
             }
 
             const now = new Date();
-            const otpEmails: {
-              email: string;
-              otp: string;
-              orderNumber: string;
-            }[] = [];
+            const otpEmails: OtpEmailItem[] = [];
 
             await tx.deliveryTrip.update({
               where: { id: tripId },
@@ -1300,6 +1312,7 @@ export class DeliveryService {
                 email: delivery.order.user.email,
                 otp,
                 orderNumber: delivery.order.orderNumber,
+                orderId: delivery.orderId,
               });
             }
 
@@ -1335,17 +1348,15 @@ export class DeliveryService {
           },
         );
 
-        await Promise.all(
-          result.otpEmails.map((item) =>
-            this.emailService.sendDeliveryOtpEmail(
-              item.email,
-              item.otp,
-              item.orderNumber,
-            ),
-          ),
+        const otpEmailFailures = await this.sendOtpEmails(
+          tripId,
+          result.otpEmails,
         );
 
-        return result.trip;
+        return {
+          ...result.trip,
+          otpEmailFailures,
+        };
       } catch (error) {
         if (
           this.isWriteConflict(error) &&
@@ -1360,6 +1371,223 @@ export class DeliveryService {
 
     throw new ConflictException('Transaction failed. Please try again.');
   }
+  /**
+   * Sends the delivery OTP e-mails outside the transaction and returns the
+   * deliveries whose e-mail could not be sent. A failing e-mail must never
+   * undo a committed trip, so each failure is logged and reported instead.
+   */
+  private async sendOtpEmails(
+    tripId: number,
+    items: OtpEmailItem[],
+  ): Promise<OtpEmailFailure[]> {
+    const results = await Promise.allSettled(
+      items.map((item) =>
+        this.emailService.sendDeliveryOtpEmail(
+          item.email,
+          item.otp,
+          item.orderNumber,
+        ),
+      ),
+    );
+
+    const failures: OtpEmailFailure[] = [];
+
+    results.forEach((outcome, index) => {
+      if (outcome.status === 'rejected') {
+        const item = items[index];
+
+        failures.push({
+          orderId: item.orderId,
+          orderNumber: item.orderNumber,
+        });
+
+        this.logger.error(
+          `Failed to send delivery OTP email for trip ${tripId}, order ${item.orderId}: ${
+            outcome.reason instanceof Error
+              ? outcome.reason.message
+              : String(outcome.reason)
+          }`,
+        );
+      }
+    });
+
+    return failures;
+  }
+
+  /**
+   * Re-sends the delivery OTP for a single stop of a running trip. Used when
+   * the customer never received the first e-mail. The attempt counter is left
+   * untouched so a resend cannot be used to bypass the five-try limit.
+   */
+  async resendDeliveryOtp(userId: number, orderId: number) {
+    const driver = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: {
+          select: {
+            isActive: true,
+          },
+        },
+        jobTitles: {
+          where: {
+            endedAt: null,
+            jobTitle: {
+              name: 'DELIVERY_AGENT',
+              isActive: true,
+            },
+          },
+          select: { id: true },
+        },
+      },
+    });
+
+    if (
+      !driver ||
+      !driver.isActive ||
+      !driver.role.isActive ||
+      driver.jobTitles.length === 0
+    ) {
+      throw new ForbiddenException('You are not an active delivery agent');
+    }
+
+    const otpSecret = this.configService.get<string>('DELIVERY_OTP_SECRET');
+
+    if (!otpSecret) {
+      throw new Error('DELIVERY_OTP_SECRET is not configured');
+    }
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const result = await this.prisma.$transaction(
+          async (tx) => {
+            const delivery = await tx.delivery.findUnique({
+              where: { orderId },
+              include: {
+                trip: true,
+                order: {
+                  select: {
+                    id: true,
+                    orderNumber: true,
+                    status: true,
+                    user: {
+                      select: {
+                        email: true,
+                      },
+                    },
+                  },
+                },
+              },
+            });
+
+            if (!delivery) {
+              throw new NotFoundException('Delivery not found');
+            }
+
+            if (!delivery.trip || delivery.trip.driverId !== userId) {
+              throw new ForbiddenException(
+                'This delivery is not assigned to you',
+              );
+            }
+
+            if (delivery.trip.status !== DeliveryTripStatus.IN_PROGRESS) {
+              throw new ConflictException('Trip is not in progress');
+            }
+
+            const assignment = await tx.userBranch.findFirst({
+              where: {
+                userId,
+                branchId: delivery.trip.branchId,
+                endedAt: null,
+                isOnDuty: true,
+              },
+            });
+
+            if (!assignment) {
+              throw new ForbiddenException(
+                'You are not on duty at this branch',
+              );
+            }
+
+            if (delivery.status !== DeliveryStatus.PICKED_UP) {
+              throw new ConflictException(
+                'Delivery is not ready for confirmation',
+              );
+            }
+
+            if (delivery.order.status !== OrderStatus.OUT_FOR_DELIVERY) {
+              throw new ConflictException('Order is not out for delivery');
+            }
+
+            if (delivery.otpVerifiedAt) {
+              throw new ConflictException('Delivery is already confirmed');
+            }
+
+            if (delivery.otpAttempts >= 5 || !delivery.otpHash) {
+              throw new ConflictException('OTP is unavailable');
+            }
+
+            const otp = randomInt(100000, 1000000).toString();
+            const otpHash = createHmac('sha256', otpSecret)
+              .update(`${orderId}:${otp}`)
+              .digest('hex');
+
+            await tx.delivery.update({
+              where: { id: delivery.id },
+              data: {
+                otpHash,
+                otpExpiresAt: null,
+              },
+            });
+
+            await tx.orderEvent.create({
+              data: {
+                orderId,
+                actorId: userId,
+                type: OrderEventType.OTP_RESENT,
+                reason: `OTP re-sent by the driver in trip ${delivery.trip.id}`,
+              },
+            });
+
+            return {
+              tripId: delivery.trip.id,
+              email: delivery.order.user.email,
+              otp,
+              orderNumber: delivery.order.orderNumber,
+              orderId,
+            };
+          },
+          {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+
+        const failures = await this.sendOtpEmails(result.tripId, [result]);
+
+        if (failures.length > 0) {
+          throw new ServiceUnavailableException(
+            'Failed to send the delivery OTP email. Please try again',
+          );
+        }
+
+        return {
+          orderId,
+          orderNumber: result.orderNumber,
+          resentAt: new Date(),
+        };
+      } catch (error) {
+        if (this.isWriteConflict(error) && attempt < 3) {
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Transaction failed. Please try again.');
+  }
+
   async confirmDelivery(
     userId: number,
     orderId: number,
