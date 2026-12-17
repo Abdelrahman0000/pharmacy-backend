@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -44,6 +46,9 @@ import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
 
 /** Maximum number of deliveries a single trip may carry. */
 export const MAX_STOPS_PER_TRIP = 10;
+
+/** Minimum gap between two OTP e-mails for the same delivery. */
+export const OTP_RESEND_COOLDOWN_SECONDS = 60;
 
 export type OtpEmailItem = {
   email: string;
@@ -1271,6 +1276,7 @@ export class DeliveryService {
                   status: DeliveryStatus.PICKED_UP,
                   pickedUpAt: now,
                   otpHash,
+                  otpSentAt: now,
                   otpExpiresAt: null,
                   otpAttempts: 0,
                   otpVerifiedAt: null,
@@ -1341,6 +1347,25 @@ export class DeliveryService {
           tripId,
           result.otpEmails,
         );
+
+        if (otpEmailFailures.length > 0) {
+          // The customer never got the code, so the resend cooldown must not
+          // block the driver from asking for a new one right away.
+          try {
+            await this.prisma.delivery.updateMany({
+              where: {
+                orderId: { in: otpEmailFailures.map((item) => item.orderId) },
+              },
+              data: { otpSentAt: null },
+            });
+          } catch (error) {
+            this.logger.error(
+              `Failed to clear otpSentAt for trip ${tripId}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
 
         return {
           ...result.trip,
@@ -1514,6 +1539,22 @@ export class DeliveryService {
               throw new ConflictException('OTP is unavailable');
             }
 
+            const previousOtpSentAt = delivery.otpSentAt;
+
+            if (previousOtpSentAt) {
+              const elapsedMs = Date.now() - previousOtpSentAt.getTime();
+              const cooldownMs = OTP_RESEND_COOLDOWN_SECONDS * 1000;
+
+              if (elapsedMs < cooldownMs) {
+                throw new HttpException(
+                  `Please wait ${Math.ceil(
+                    (cooldownMs - elapsedMs) / 1000,
+                  )} seconds before requesting a new OTP`,
+                  HttpStatus.TOO_MANY_REQUESTS,
+                );
+              }
+            }
+
             const otp = randomInt(100000, 1000000).toString();
             const otpHash = createHmac('sha256', otpSecret)
               .update(`${orderId}:${otp}`)
@@ -1523,6 +1564,7 @@ export class DeliveryService {
               where: { id: delivery.id },
               data: {
                 otpHash,
+                otpSentAt: new Date(),
                 otpExpiresAt: null,
               },
             });
@@ -1542,6 +1584,7 @@ export class DeliveryService {
               otp,
               orderNumber: delivery.order.orderNumber,
               orderId,
+              previousOtpSentAt,
             };
           },
           {
@@ -1552,6 +1595,21 @@ export class DeliveryService {
         const failures = await this.sendOtpEmails(result.tripId, [result]);
 
         if (failures.length > 0) {
+          // Nothing was delivered, so restore the previous stamp: the driver
+          // must be able to retry immediately instead of waiting a minute.
+          try {
+            await this.prisma.delivery.update({
+              where: { orderId },
+              data: { otpSentAt: result.previousOtpSentAt },
+            });
+          } catch (error) {
+            this.logger.error(
+              `Failed to restore otpSentAt for order ${orderId}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+
           throw new ServiceUnavailableException(
             'Failed to send the delivery OTP email. Please try again',
           );

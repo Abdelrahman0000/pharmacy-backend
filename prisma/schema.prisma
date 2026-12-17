@@ -850,6 +850,7 @@ model Delivery {
   completedAt           DateTime?
 
   otpHash               String?
+  otpSentAt             DateTime?
   otpExpiresAt          DateTime?
   otpAttempts           Int                    @default(0)
   otpVerifiedAt         DateTime?
