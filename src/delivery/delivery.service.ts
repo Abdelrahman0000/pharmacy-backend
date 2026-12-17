@@ -290,10 +290,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < maxAttempts
-        ) {
+        if (this.isWriteConflict(error) && attempt < maxAttempts) {
           continue;
         }
 
@@ -415,10 +412,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < maxAttempts
-        ) {
+        if (this.isWriteConflict(error) && attempt < maxAttempts) {
           continue;
         }
 
@@ -469,10 +463,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < maxAttempts
-        ) {
+        if (this.isWriteConflict(error) && attempt < maxAttempts) {
           continue;
         }
 
@@ -1145,10 +1136,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -1358,10 +1346,7 @@ export class DeliveryService {
           otpEmailFailures,
         };
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -1948,10 +1933,7 @@ export class DeliveryService {
 
         return result;
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -2103,10 +2085,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -2237,10 +2216,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -2390,10 +2366,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -2617,10 +2590,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -2785,10 +2755,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
@@ -2964,10 +2931,7 @@ export class DeliveryService {
           },
         );
       } catch (error) {
-        if (
-          this.isWriteConflict(error) &&
-          attempt < 3
-        ) {
+        if (this.isWriteConflict(error) && attempt < 3) {
           continue;
         }
 
