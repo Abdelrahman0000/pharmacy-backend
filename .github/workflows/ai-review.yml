@@ -23,10 +23,18 @@ concurrency:
 jobs:
   ai-review:
     name: Advisory review
-    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.fork == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Report trigger context
+        run: |
+          echo "repository=${{ github.repository }}"
+          echo "head_repo=${{ github.event.pull_request.head.repo.full_name }}"
+          echo "is_fork=${{ github.event.pull_request.head.repo.fork }}"
+          echo "draft=${{ github.event.pull_request.draft }}"
+          echo "action=${{ github.event.action }}"
+
       - name: Checkout reviewer script
         uses: actions/checkout@v4
         with:
