@@ -142,8 +142,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Required to boot: JwtModule/JwtStrategy call getOrThrow, and the
+          # EmailService and PasswordService constructors throw when
+          # RESEND_API_KEY is missing (src/email/email.service.ts:10-13,
+          # src/password/Password.service.ts:10-13).
           missing=0
-          for name in JWT_SECRET JWT_EXPIRES_IN; do
+          for name in JWT_SECRET JWT_EXPIRES_IN RESEND_API_KEY; do
             if [ -z "${!name:-}" ]; then
               echo "::error::E2E requires $name. The application cannot boot without it."
               missing=1
@@ -169,7 +173,9 @@ jobs:
             exit 1
           fi
 
-          for name in RESEND_API_KEY FRONTEND_URL DELIVERY_OTP_SECRET; do
+          # Read lazily inside the methods that need them, so only tests that
+          # exercise email links or delivery OTP require these.
+          for name in FRONTEND_URL DELIVERY_OTP_SECRET; do
             if [ -n "${!name:-}" ]; then
               echo "$name: provided"
             else
