@@ -365,6 +365,34 @@ describe('E2E staff management: branch managers', () => {
     );
   });
 
+  it('rejects an email change on a manager and keeps the stored address', async () => {
+    const owner = await seedOwner();
+    const branch = await seedBranch(prisma);
+    await seedJobTitle('BRANCH_MANAGER');
+    const candidate = await createTestUser(prisma, 'CUSTOMER');
+
+    await http
+      .post('/branch-managers')
+      .set(bearer(owner.token))
+      .send({ email: candidate.email, branchId: branch.branchId })
+      .expect(201);
+
+    const response = await http
+      .patch(`/branch-managers/${candidate.id}`)
+      .set(bearer(owner.token))
+      .send({ email: 'another-address@example.com' });
+
+    expect(response.status).toBe(400);
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: candidate.id },
+      select: { email: true, isEmailVerified: true },
+    });
+
+    expect(stored.email).toBe(candidate.email);
+    expect(stored.isEmailVerified).toBe(true);
+  });
+
   it('rejects a password field on update instead of applying it', async () => {
     const owner = await seedOwner();
     const branch = await seedBranch(prisma);
@@ -473,6 +501,37 @@ describe('E2E staff management: employees', () => {
       });
 
     expect(extraField.status).toBe(400);
+  });
+
+  it('rejects an email change on an employee and keeps the stored address', async () => {
+    const manager = await seedBranchManager();
+    const jobTitleId = await seedJobTitle('CASHIER');
+    const candidate = await createTestUser(prisma, 'CUSTOMER');
+
+    await http
+      .post('/employees')
+      .set(bearer(manager.token))
+      .send({
+        email: candidate.email,
+        branchId: manager.branchId,
+        jobTitleId,
+      })
+      .expect(201);
+
+    const response = await http
+      .patch(`/employees/${candidate.id}`)
+      .set(bearer(manager.token))
+      .send({ email: 'another-address@example.com' });
+
+    expect(response.status).toBe(400);
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: candidate.id },
+      select: { email: true, isEmailVerified: true },
+    });
+
+    expect(stored.email).toBe(candidate.email);
+    expect(stored.isEmailVerified).toBe(true);
   });
 
   it('updates, transfers and deactivates an employee', async () => {

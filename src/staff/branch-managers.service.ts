@@ -19,10 +19,9 @@ import {
   loadStaffActor,
 } from './staff-access.js';
 import {
-  assertEmailAvailable,
   assertPhoneAvailable,
   findActiveManagerOnBranch,
-  loadAssignableUser,
+  lockAndLoadAssignableUser,
   lockBranchRow,
   lockUserRow,
   resolveRole,
@@ -134,10 +133,10 @@ export class BranchManagersService {
     const actor = await this.assertCanManage(userId);
 
     return this.prisma.$transaction(async (tx) => {
+      const target = await lockAndLoadAssignableUser(tx, dto.email, actor.id);
       const branch = await lockBranchRow(tx, dto.branchId);
       const jobTitle = await this.resolveManagerJobTitle(tx, dto.jobTitleId);
       const managerRole = await resolveRole(tx, ROLE_NAMES.BRANCH_MANAGER);
-      const target = await loadAssignableUser(tx, dto.email, actor.id);
 
       if (target.role.name === ROLE_NAMES.BRANCH_MANAGER) {
         const activeBranch = target.branches[0];
@@ -262,6 +261,12 @@ export class BranchManagersService {
   async update(userId: number, id: number, dto: UpdateBranchManagerDto) {
     const actor = await this.assertCanManage(userId);
 
+    if (dto.email !== undefined) {
+      throw new BadRequestException(
+        'The account email cannot be changed here. The email is the account identity and carries its verification state, and this project has no verified email-change flow; the address is left unchanged.',
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
       await lockUserRow(tx, id);
 
@@ -282,11 +287,6 @@ export class BranchManagersService {
 
       if (dto.name !== undefined && dto.name !== target.name) {
         profileChanges.name = dto.name;
-      }
-
-      if (dto.email !== undefined && dto.email !== target.email) {
-        await assertEmailAvailable(tx, dto.email, id);
-        profileChanges.email = dto.email;
       }
 
       if (dto.phone !== undefined && dto.phone !== target.phone) {

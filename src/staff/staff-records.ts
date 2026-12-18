@@ -70,16 +70,29 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export async function loadAssignableUser(
+export async function lockAndLoadAssignableUser(
   tx: Prisma.TransactionClient,
   email: string,
   actorId: number,
 ): Promise<AssignableUser> {
   const normalizedEmail = normalizeEmail(email);
 
-  const user = await tx.user.findFirst({
+  const match = await tx.user.findFirst({
     where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
     orderBy: { id: 'asc' },
+    select: { id: true },
+  });
+
+  if (!match) {
+    throw new NotFoundException(
+      `No account exists for ${normalizedEmail}. Register it through POST /auth/register first, then appoint it.`,
+    );
+  }
+
+  await lockUserRow(tx, match.id);
+
+  const user = await tx.user.findUnique({
+    where: { id: match.id },
     select: {
       id: true,
       name: true,
@@ -117,6 +130,12 @@ export async function loadAssignableUser(
   if (!user) {
     throw new NotFoundException(
       `No account exists for ${normalizedEmail}. Register it through POST /auth/register first, then appoint it.`,
+    );
+  }
+
+  if (normalizeEmail(user.email) !== normalizedEmail) {
+    throw new ConflictException(
+      'The account email changed while the appointment was being prepared. Retry with the current email.',
     );
   }
 
@@ -185,21 +204,6 @@ export async function resolveRole(
   }
 
   return { id: role.id };
-}
-
-export async function assertEmailAvailable(
-  tx: Prisma.TransactionClient,
-  email: string,
-  excludedUserId: number,
-): Promise<void> {
-  const existing = await tx.user.findFirst({
-    where: { email, id: { not: excludedUserId } },
-    select: { id: true },
-  });
-
-  if (existing) {
-    throw new ConflictException('User with this email already exists');
-  }
 }
 
 export async function assertPhoneAvailable(

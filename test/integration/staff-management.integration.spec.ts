@@ -503,7 +503,7 @@ describe('branch manager updates and deactivation', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('rejects duplicate email and phone updates', async () => {
+  it('rejects an email change and keeps the verified address', async () => {
     const branch = await createBranch(prisma);
     const owner = await makeUser('COMPANY_OWNER');
     const manager = await makeUser('CUSTOMER');
@@ -516,7 +516,33 @@ describe('branch manager updates and deactivation', () => {
 
     await expect(
       branchManagers.update(owner.id, manager.id, { email: other.email }),
-    ).rejects.toBeInstanceOf(ConflictException);
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      branchManagers.update(owner.id, manager.id, {
+        email: 'brand-new-address@example.com',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: manager.id },
+      select: { email: true, isEmailVerified: true },
+    });
+
+    expect(stored.email).toBe(manager.email);
+    expect(stored.isEmailVerified).toBe(true);
+  });
+
+  it('rejects duplicate phone updates', async () => {
+    const branch = await createBranch(prisma);
+    const owner = await makeUser('COMPANY_OWNER');
+    const manager = await makeUser('CUSTOMER');
+    const other = await makeUser('CUSTOMER');
+
+    await branchManagers.appoint(owner.id, {
+      email: manager.email,
+      branchId: branch.id,
+    });
 
     await expect(
       branchManagers.update(owner.id, manager.id, { phone: other.phone }),
@@ -868,7 +894,15 @@ describe('employee management', () => {
 
     await expect(
       employees.update(manager.id, candidate.id, { email: other.email }),
-    ).rejects.toBeInstanceOf(ConflictException);
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: candidate.id },
+      select: { email: true, isEmailVerified: true },
+    });
+
+    expect(stored.email).toBe(candidate.email);
+    expect(stored.isEmailVerified).toBe(true);
   });
 
   it('leaves no partial state and no notification when a later step fails', async () => {
@@ -898,6 +932,160 @@ describe('employee management', () => {
 
     expect(stored.name).toBe(candidate.name);
     expect(await prisma.notification.count()).toBe(notificationsBefore);
+  });
+});
+
+describe('concurrent staff assignments', () => {
+  it('keeps one active assignment when the same person is appointed to two branches at once', async () => {
+    const firstBranch = await createBranch(prisma);
+    const secondBranch = await createBranch(prisma);
+    const manager = await makeUser('BRANCH_MANAGER', {
+      branchId: firstBranch.id,
+    });
+    await assignBranch(prisma, manager.id, secondBranch.id);
+    const candidate = await makeUser('CUSTOMER');
+
+    const results = await Promise.allSettled([
+      employees.create(manager.id, {
+        email: candidate.email,
+        branchId: firstBranch.id,
+        jobTitleId: cashierTitleId,
+      }),
+      employees.create(manager.id, {
+        email: candidate.email,
+        branchId: secondBranch.id,
+        jobTitleId: cashierTitleId,
+      }),
+    ]);
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter((result) => result.status === 'rejected');
+
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
+      ConflictException,
+    );
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: candidate.id },
+      select: {
+        role: { select: { name: true } },
+        branches: { where: { endedAt: null }, select: { id: true } },
+        jobTitles: { where: { endedAt: null }, select: { id: true } },
+        roleHistory: { select: { id: true } },
+      },
+    });
+
+    expect(stored.role.name).toBe('EMPLOYEE');
+    expect(stored.branches).toHaveLength(1);
+    expect(stored.jobTitles).toHaveLength(1);
+    expect(stored.roleHistory).toHaveLength(1);
+  });
+
+  it('keeps one appointment when the same person is made manager of two branches at once', async () => {
+    const firstBranch = await createBranch(prisma);
+    const secondBranch = await createBranch(prisma);
+    const owner = await makeUser('COMPANY_OWNER');
+    const candidate = await makeUser('CUSTOMER');
+
+    const results = await Promise.allSettled([
+      branchManagers.appoint(owner.id, {
+        email: candidate.email,
+        branchId: firstBranch.id,
+      }),
+      branchManagers.appoint(owner.id, {
+        email: candidate.email,
+        branchId: secondBranch.id,
+      }),
+    ]);
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter((result) => result.status === 'rejected');
+
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
+      ConflictException,
+    );
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: candidate.id },
+      select: {
+        role: { select: { name: true } },
+        branches: { where: { endedAt: null }, select: { id: true } },
+        roleHistory: { select: { id: true } },
+      },
+    });
+
+    expect(stored.role.name).toBe('BRANCH_MANAGER');
+    expect(stored.branches).toHaveLength(1);
+    expect(stored.roleHistory).toHaveLength(1);
+  });
+
+  it('keeps one active manager when two people are appointed to one branch at once', async () => {
+    const branch = await createBranch(prisma);
+    const owner = await makeUser('COMPANY_OWNER');
+    const first = await makeUser('CUSTOMER');
+    const second = await makeUser('CUSTOMER');
+
+    const results = await Promise.allSettled([
+      branchManagers.appoint(owner.id, {
+        email: first.email,
+        branchId: branch.id,
+      }),
+      branchManagers.appoint(owner.id, {
+        email: second.email,
+        branchId: branch.id,
+      }),
+    ]);
+
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    expect(fulfilled).toHaveLength(1);
+
+    const activeAssignments = await prisma.userBranch.count({
+      where: { branchId: branch.id, endedAt: null },
+    });
+    expect(activeAssignments).toBe(1);
+  });
+
+  it('leaves no trace when the transaction fails after the assignment writes', async () => {
+    const branch = await createBranch(prisma);
+    const owner = await makeUser('COMPANY_OWNER');
+    const candidate = await makeUser('CUSTOMER');
+
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE "Notification" ADD CONSTRAINT "staff_notification_block" CHECK ("type" <> 'BRANCH_MANAGER_APPOINTED')`,
+    );
+
+    try {
+      await expect(
+        branchManagers.appoint(owner.id, {
+          email: candidate.email,
+          branchId: branch.id,
+        }),
+      ).rejects.toBeTruthy();
+    } finally {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "Notification" DROP CONSTRAINT IF EXISTS "staff_notification_block"`,
+      );
+    }
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: candidate.id },
+      select: {
+        role: { select: { name: true } },
+        branches: { select: { id: true } },
+        jobTitles: { select: { id: true } },
+        roleHistory: { select: { id: true } },
+      },
+    });
+
+    expect(stored.role.name).toBe('CUSTOMER');
+    expect(stored.branches).toHaveLength(0);
+    expect(stored.jobTitles).toHaveLength(0);
+    expect(stored.roleHistory).toHaveLength(0);
+    expect(await prisma.notification.count()).toBe(0);
   });
 });
 
