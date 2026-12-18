@@ -32,6 +32,11 @@ export class PermissionsGuard implements CanActivate {
     const userPermissions = await this.prisma.rolePermission.findMany({
       where: {
         roleId: user.roleId,
+        // A deactivated role keeps no permissions, so it cannot reach any
+        // route that declares one.
+        role: {
+          isActive: true,
+        },
         permission: {
           isActive: true,
         },

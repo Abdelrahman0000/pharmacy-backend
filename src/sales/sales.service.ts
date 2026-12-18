@@ -248,7 +248,7 @@ export class SalesService {
     branchId: number,
     productIds: number[],
   ) {
-    return tx.inventory.findMany({
+    const inventories = await tx.inventory.findMany({
       where: {
         branchId,
         quantity: { gt: 0 },
@@ -262,6 +262,7 @@ export class SalesService {
         branchId: true,
         batchId: true,
         quantity: true,
+        reservedQuantity: true,
         batch: {
           select: {
             productId: true,
@@ -272,6 +273,13 @@ export class SalesService {
       },
       orderBy: [{ batch: { expiryDate: 'asc' } }, { batchId: 'asc' }],
     });
+
+    // Reserved units are committed to an order, so they cannot be sold again
+    // even though they are still in the branch. The query keeps the FEFO
+    // order; this only drops batches with nothing free left.
+    return inventories.filter(
+      (inventory) => inventory.quantity - inventory.reservedQuantity > 0,
+    );
   }
 
   private allocateInventory(
@@ -296,9 +304,12 @@ export class SalesService {
           break;
         }
 
+        const availableQuantity =
+          inventory.quantity - inventory.reservedQuantity;
+
         const allocatedQuantity = Math.min(
           remainingQuantity,
-          inventory.quantity,
+          availableQuantity,
         );
 
         allocatedItems.push({

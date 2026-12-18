@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateBranchProductDto } from './dto/create-branch-product.dto.js';
 import { UpdateBranchProductDto } from './dto/update-branch-product.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
+import { COMPANY_WIDE_ROLE } from '../auth/role-names.js';
 
 @Injectable()
 export class BranchProductsService {
@@ -32,9 +33,9 @@ export class BranchProductsService {
     });
   }
 
-  async findAllForManagement(roleId: number, branchIds: number[]) {
+  async findAllForManagement(role: string, branchIds: number[]) {
     const where =
-      roleId === 5
+      role === COMPANY_WIDE_ROLE
         ? {}
         : {
             branchId: {
@@ -94,10 +95,10 @@ export class BranchProductsService {
 
   private checkBranchAccess(
     branchId: number,
-    roleId: number,
+    role: string,
     branchIds: number[],
   ) {
-    if (roleId === 5) {
+    if (role === COMPANY_WIDE_ROLE) {
       return;
     }
 
@@ -108,10 +109,10 @@ export class BranchProductsService {
 
   async create(
     dto: CreateBranchProductDto,
-    roleId: number,
+    role: string,
     branchIds: number[],
   ) {
-    this.checkBranchAccess(dto.branchId, roleId, branchIds);
+    this.checkBranchAccess(dto.branchId, role, branchIds);
 
     const [branch, product] = await Promise.all([
       this.prisma.branch.findFirst({
@@ -166,12 +167,12 @@ export class BranchProductsService {
   async update(
     id: number,
     dto: UpdateBranchProductDto,
-    roleId: number,
+    role: string,
     branchIds: number[],
   ) {
     const branchProduct = await this.findOneIncludingInactive(id);
 
-    this.checkBranchAccess(branchProduct.branchId, roleId, branchIds);
+    this.checkBranchAccess(branchProduct.branchId, role, branchIds);
 
     if (Object.keys(dto).length === 0) {
       throw new BadRequestException('At least one field must be provided');
@@ -187,10 +188,10 @@ export class BranchProductsService {
     });
   }
 
-  async remove(id: number, roleId: number, branchIds: number[]) {
+  async remove(id: number, role: string, branchIds: number[]) {
     const branchProduct = await this.findOneIncludingInactive(id);
 
-    this.checkBranchAccess(branchProduct.branchId, roleId, branchIds);
+    this.checkBranchAccess(branchProduct.branchId, role, branchIds);
 
     return this.prisma.branchProduct.delete({
       where: { id },

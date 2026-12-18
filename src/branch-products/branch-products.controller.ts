@@ -32,11 +32,11 @@ export class BranchProductsController {
   async findAllForManagement(
     @Req()
     req: {
-      user: { roleId: number; branchIds: number[] };
+      user: { role: string; branchIds: number[] };
     },
   ) {
     return this.branchProductsService.findAllForManagement(
-      req.user.roleId,
+      req.user.role,
       req.user.branchIds,
     );
   }
@@ -53,12 +53,12 @@ export class BranchProductsController {
     @Body() createBranchProductDto: CreateBranchProductDto,
     @Req()
     req: {
-      user: { roleId: number; branchIds: number[] };
+      user: { role: string; branchIds: number[] };
     },
   ) {
     return this.branchProductsService.create(
       createBranchProductDto,
-      req.user.roleId,
+      req.user.role,
       req.user.branchIds,
     );
   }
@@ -71,13 +71,13 @@ export class BranchProductsController {
     @Body() updateBranchProductDto: UpdateBranchProductDto,
     @Req()
     req: {
-      user: { roleId: number; branchIds: number[] };
+      user: { role: string; branchIds: number[] };
     },
   ) {
     return this.branchProductsService.update(
       id,
       updateBranchProductDto,
-      req.user.roleId,
+      req.user.role,
       req.user.branchIds,
     );
   }
@@ -89,12 +89,12 @@ export class BranchProductsController {
     @Param('id', ParseIntPipe) id: number,
     @Req()
     req: {
-      user: { roleId: number; branchIds: number[] };
+      user: { role: string; branchIds: number[] };
     },
   ) {
     return this.branchProductsService.remove(
       id,
-      req.user.roleId,
+      req.user.role,
       req.user.branchIds,
     );
   }

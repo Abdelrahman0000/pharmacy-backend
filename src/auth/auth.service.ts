@@ -42,7 +42,9 @@ export class AuthService {
     const result = await this.prisma.$transaction(async (tx) => {
       const createNewUser = await tx.user.create({
         data: {
-          ...data,
+          name: data.name,
+          email: data.email,
+          phone: data.phone,
           password: hashedPassword,
           role: { connect: { name: 'CUSTOMER' } },
         },
@@ -51,7 +53,6 @@ export class AuthService {
           name: true,
           email: true,
           phone: true,
-          address: true,
         },
       });
 
@@ -189,7 +190,6 @@ export class AuthService {
           name: true,
           email: true,
           phone: true,
-          address: true,
           isEmailVerified: true,
           isActive: true,
         },
