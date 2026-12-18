@@ -679,6 +679,7 @@ export class CheckoutService {
               orderNumber: order.orderNumber,
               customerId: userId,
               branchId: branch.id,
+              branchName: branch.name,
             });
 
             // Clear cart only after successful reservation.

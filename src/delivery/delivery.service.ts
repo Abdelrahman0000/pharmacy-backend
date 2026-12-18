@@ -1113,9 +1113,17 @@ export class DeliveryService {
                 },
               });
 
+              const orderNumber = orderNumbersById.get(orderId);
+
+              if (!orderNumber) {
+                throw new ConflictException(
+                  'Order number is missing for an assigned order',
+                );
+              }
+
               await this.notificationsService.notifyDriverAssigned(tx, {
                 orderId,
-                orderNumber: orderNumbersById.get(orderId) ?? String(orderId),
+                orderNumber,
                 driverId: dto.driverId,
                 tripId: trip.id,
               });

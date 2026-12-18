@@ -76,6 +76,7 @@ export class NotificationsService {
       orderNumber: string;
       customerId: number;
       branchId: number;
+      branchName: string;
     },
   ): Promise<void> {
     const staff = await tx.user.findMany({
@@ -102,7 +103,13 @@ export class NotificationsService {
           { role: { name: ROLE_NAMES.COMPANY_OWNER } },
         ],
       },
-      select: { id: true },
+      select: {
+        id: true,
+        branches: {
+          where: { branchId: params.branchId, endedAt: null },
+          select: { id: true },
+        },
+      },
     });
 
     const drafts: NotificationDraft[] = [
@@ -124,7 +131,10 @@ export class NotificationsService {
         orderId: params.orderId,
         type: NOTIFICATION_TYPES.ORDER_CREATED,
         title: 'New order',
-        body: `Order ${params.orderNumber} was placed at your branch.`,
+        body:
+          member.branches.length > 0
+            ? `Order ${params.orderNumber} was placed at your branch.`
+            : `Order ${params.orderNumber} was placed at ${params.branchName}.`,
         dedupeKey: this.buildDedupeKey(
           'order',
           params.orderId,
@@ -186,6 +196,8 @@ export class NotificationsService {
         params.orderId,
         'driver_assigned',
         params.driverId,
+        'trip',
+        params.tripId,
       ),
     });
   }
