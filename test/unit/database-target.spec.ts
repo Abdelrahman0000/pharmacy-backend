@@ -71,17 +71,17 @@ describe('assertLocalTestDatabase', () => {
 
   it('rejects an invalid connection string', () => {
     expect(() => assertLocalTestDatabase('not a connection string')).toThrow(
-      /not a valid connection string/,
+      /not a valid URL/,
     );
   });
 
   it('rejects a missing connection string', () => {
     expect(() => assertLocalTestDatabase(undefined)).toThrow(
-      /TEST_DATABASE_URL is not set/,
+      /connection string is not set/,
     );
 
     expect(() => assertLocalTestDatabase('')).toThrow(
-      /TEST_DATABASE_URL is not set/,
+      /connection string is not set/,
     );
   });
 
@@ -195,6 +195,18 @@ describe('assertLocalTestDatabase', () => {
         'postgresql://localhost:5432/pharmacy_test_db%2F..%2Fother',
       ),
     ).toThrow(/received "pharmacy_test_db\/\.\.\/other"/);
+  });
+
+  it('rejects an empty host', () => {
+    expect(() =>
+      assertLocalTestDatabase('postgresql:///pharmacy_test_db'),
+    ).toThrow(/non-local database host ""/);
+  });
+
+  it('rejects a scheme variant that is not plain PostgreSQL', () => {
+    expect(() =>
+      assertLocalTestDatabase('postgresql+ssl://localhost/pharmacy_test_db'),
+    ).toThrow(/must be a PostgreSQL connection string/);
   });
 
   it('accepts an upper case localhost', () => {

@@ -21,7 +21,9 @@ function readDatabase(url: URL): string {
   try {
     return decodeURIComponent(url.pathname.slice(1));
   } catch {
-    throw new Error('TEST_DATABASE_URL has a malformed database name');
+    throw new Error(
+      'The integration database connection string has a malformed database name',
+    );
   }
 }
 
@@ -29,7 +31,7 @@ export function assertLocalTestDatabase(
   rawUrl: string | undefined,
 ): DatabaseTarget {
   if (!rawUrl) {
-    throw new Error('TEST_DATABASE_URL is not set');
+    throw new Error('The integration database connection string is not set');
   }
 
   let url: URL;
@@ -37,12 +39,14 @@ export function assertLocalTestDatabase(
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new Error('TEST_DATABASE_URL is not a valid connection string');
+    throw new Error(
+      'The integration database connection string is not a valid URL',
+    );
   }
 
   if (!POSTGRES_PROTOCOLS.includes(url.protocol)) {
     throw new Error(
-      `TEST_DATABASE_URL must be a PostgreSQL connection string, received "${url.protocol}"`,
+      `The integration database connection string must be a PostgreSQL connection string, received "${url.protocol}"`,
     );
   }
 
@@ -51,13 +55,13 @@ export function assertLocalTestDatabase(
   // connects to once a query string is present. Nothing here needs one.
   if (url.search !== '') {
     throw new Error(
-      `TEST_DATABASE_URL must not carry query parameters, received "${url.search}"`,
+      `The integration database connection string must not carry query parameters, received "${url.search}"`,
     );
   }
 
   if (url.hash !== '') {
     throw new Error(
-      `TEST_DATABASE_URL must not carry a URL fragment, received "${url.hash}"`,
+      `The integration database connection string must not carry a URL fragment, received "${url.hash}"`,
     );
   }
 
