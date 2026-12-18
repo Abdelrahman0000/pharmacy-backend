@@ -15,6 +15,7 @@ import {
   Prisma,
 } from '../generated/prisma/client.js';
 import { FindOrdersDto } from './dto/find-orders.dto.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 
 type Actor = {
   id: number;
@@ -24,7 +25,10 @@ type Actor = {
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationsService: NotificationsService,
+  ) {}
 
   private async getActor(userId: number): Promise<Actor> {
     const user = await this.prisma.user.findUnique({
@@ -331,6 +335,8 @@ export class OrdersService {
         },
       });
 
+      await this.notificationsService.notifyOrderPreparing(tx, updatedOrder);
+
       return updatedOrder;
     });
   }
@@ -392,6 +398,8 @@ export class OrdersService {
           reason: 'Order preparation completed',
         },
       });
+
+      await this.notificationsService.notifyOrderReady(tx, updatedOrder);
 
       return updatedOrder;
     });

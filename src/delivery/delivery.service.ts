@@ -43,6 +43,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
 import { FailDeliveryDto } from './dto/trip.dto/fail-delivery.dto.js';
 import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 
 /** Maximum number of deliveries a single trip may carry. */
 export const MAX_STOPS_PER_TRIP = 10;
@@ -71,6 +72,7 @@ export class DeliveryService {
     private readonly inventoryService: InventoryService,
     private readonly emailService: EmailService,
     private readonly configService: ConfigService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   /**
@@ -1056,6 +1058,7 @@ export class DeliveryService {
               },
               select: {
                 id: true,
+                orderNumber: true,
               },
             });
 
@@ -1064,6 +1067,10 @@ export class DeliveryService {
                 'Some orders are unavailable, not ready, or already assigned',
               );
             }
+
+            const orderNumbersById = new Map(
+              orders.map((order) => [order.id, order.orderNumber]),
+            );
 
             // إنشاء الرحلة
             const trip = await tx.deliveryTrip.create({
@@ -1104,6 +1111,13 @@ export class DeliveryService {
                   toValue: `Trip ${trip.id}, Driver ${dto.driverId}`,
                   reason: 'Driver assigned to delivery trip',
                 },
+              });
+
+              await this.notificationsService.notifyDriverAssigned(tx, {
+                orderId,
+                orderNumber: orderNumbersById.get(orderId) ?? String(orderId),
+                driverId: dto.driverId,
+                tripId: trip.id,
               });
             }
 
@@ -1303,6 +1317,12 @@ export class DeliveryService {
                   toValue: OrderStatus.OUT_FOR_DELIVERY,
                   reason: `Order picked up in trip ${tripId}`,
                 },
+              });
+
+              await this.notificationsService.notifyOrderOutForDelivery(tx, {
+                id: delivery.orderId,
+                orderNumber: delivery.order.orderNumber,
+                userId: delivery.order.userId,
               });
 
               otpEmails.push({
@@ -1975,6 +1995,12 @@ export class DeliveryService {
               },
             });
 
+            await this.notificationsService.notifyOrderDelivered(tx, {
+              id: orderId,
+              orderNumber: delivery.order.orderNumber,
+              userId: delivery.order.userId,
+            });
+
             return {
               invalidOtp: false,
               message: 'Delivery confirmed successfully',
@@ -2137,6 +2163,12 @@ export class DeliveryService {
                   .filter(Boolean)
                   .join(' - '),
               },
+            });
+
+            await this.notificationsService.notifyDeliveryFailed(tx, {
+              id: orderId,
+              orderNumber: delivery.order.orderNumber,
+              userId: delivery.order.userId,
             });
 
             return {
@@ -2423,6 +2455,12 @@ export class DeliveryService {
               },
             });
 
+            await this.notificationsService.notifyReturnReceived(tx, {
+              id: orderId,
+              orderNumber: delivery.order.orderNumber,
+              userId: delivery.order.userId,
+            });
+
             return {
               message: 'Returned products received successfully',
               delivery: updatedDelivery,
@@ -2648,6 +2686,12 @@ export class DeliveryService {
               },
             });
 
+            await this.notificationsService.notifyOrderCancelled(tx, {
+              id: orderId,
+              orderNumber: delivery.order.orderNumber,
+              userId: delivery.order.userId,
+            });
+
             return {
               message: 'Returned products inspected successfully',
               order: updatedOrder,
@@ -2808,6 +2852,13 @@ export class DeliveryService {
                 type: OrderEventType.CASH_COLLECTED,
                 reason: `Cash collected: ${delivery.order.totalAmount}`,
               },
+            });
+
+            await this.notificationsService.notifyPaymentCollected(tx, {
+              id: orderId,
+              orderNumber: delivery.order.orderNumber,
+              userId: delivery.order.userId,
+              amount: delivery.order.totalAmount,
             });
 
             return {
