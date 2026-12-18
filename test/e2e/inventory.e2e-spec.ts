@@ -119,6 +119,72 @@ describe('E2E inventory: batches', () => {
     expect(stored.expiryDate.getTime()).toBeGreaterThan(Date.now());
   });
 
+  it('stores a date-only expiry as Cairo midnight', async () => {
+    const branch = await seedBranch(prisma);
+    const staff = await seedStaff(prisma, 'MULTI_BRANCH_MANAGER', {
+      branchId: branch.branchId,
+      permissions: [PERMISSIONS.VIEW_BATCHES, PERMISSIONS.MANAGE_BATCHES],
+    });
+    const stock = await seedStock(prisma, branch.branchId, { quantity: 5 });
+
+    const response = await http
+      .put(`/batches/${stock.batchId}`)
+      .set(bearer(staff.token))
+      .send({ expiryDate: '2027-01-15' });
+
+    expect(response.status).toBe(200);
+
+    const stored = await prisma.batch.findUniqueOrThrow({
+      where: { id: stock.batchId },
+      select: { expiryDate: true },
+    });
+
+    expect(stored.expiryDate.toISOString()).toBe('2027-01-14T22:00:00.000Z');
+  });
+
+  it('rejects an ISO timestamp expiry with 400 instead of crashing', async () => {
+    const branch = await seedBranch(prisma);
+    const staff = await seedStaff(prisma, 'MULTI_BRANCH_MANAGER', {
+      branchId: branch.branchId,
+      permissions: [PERMISSIONS.VIEW_BATCHES, PERMISSIONS.MANAGE_BATCHES],
+    });
+    const stock = await seedStock(prisma, branch.branchId, { quantity: 5 });
+    const before = await prisma.batch.findUniqueOrThrow({
+      where: { id: stock.batchId },
+      select: { expiryDate: true },
+    });
+
+    const response = await http
+      .put(`/batches/${stock.batchId}`)
+      .set(bearer(staff.token))
+      .send({ expiryDate: '2027-12-17T00:00:00.000Z' });
+
+    expect(response.status).toBe(400);
+
+    const after = await prisma.batch.findUniqueOrThrow({
+      where: { id: stock.batchId },
+      select: { expiryDate: true },
+    });
+
+    expect(after.expiryDate.getTime()).toBe(before.expiryDate.getTime());
+  });
+
+  it('rejects an unparseable expiry with 400', async () => {
+    const branch = await seedBranch(prisma);
+    const staff = await seedStaff(prisma, 'MULTI_BRANCH_MANAGER', {
+      branchId: branch.branchId,
+      permissions: [PERMISSIONS.VIEW_BATCHES, PERMISSIONS.MANAGE_BATCHES],
+    });
+    const stock = await seedStock(prisma, branch.branchId, { quantity: 5 });
+
+    const response = await http
+      .put(`/batches/${stock.batchId}`)
+      .set(bearer(staff.token))
+      .send({ expiryDate: '15/01/2027' });
+
+    expect(response.status).toBe(400);
+  });
+
   it('rejects an unknown batch id', async () => {
     const branch = await seedBranch(prisma);
     const staff = await inventoryStaff(branch.branchId);

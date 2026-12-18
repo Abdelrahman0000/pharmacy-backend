@@ -1,19 +1,26 @@
 name: CI
 
-# Runs on every PR targeting main and on every push to main.
-# These workflows must live on main to act as the baseline gate for future PRs.
+# Runs on every push to every branch and on every pull request, whatever branch
+# it targets. This file contains no path filters, no label or repository-variable
+# gates and no `if:` conditions on any job, so no commit can reach a branch
+# without a complete run. These workflows must live on main to act as the
+# baseline gate for future PRs.
 on:
-  pull_request:
-    branches: [main]
-    # `labeled` lets a maintainer re-trigger the suite with the run-e2e label
-    # without pushing a commit. The E2E job runs regardless of labels.
-    types: [opened, synchronize, reopened, labeled]
   push:
+  pull_request:
+    # opened/synchronize/reopened are the defaults; ready_for_review makes a
+    # draft that is promoted to review run the same gate before merge.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Least privilege: CI only needs to read the repository.
 permissions:
   contents: read
 
+# A newer push supersedes an obsolete run for the same branch or PR, so the
+# newest commit always gets a full run and stale ones stop consuming runners.
+# The group is scoped to one branch or one PR number, so independent PRs can
+# never cancel each other, and a push run and a PR run for the same commit use
+# different groups and therefore both complete.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -143,21 +150,23 @@ jobs:
         run: |
           set -euo pipefail
 
-          target="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); print(p.hostname or "", p.path.lstrip("/"))' "$TEST_DATABASE_URL")"
-          host="${target%% *}"
-          db="${target##* }"
-          case "$host" in
-            127.0.0.1|localhost|::1) ;;
-            *)
-              echo "::error::Refusing non-local database host '$host'. Integration tests may only use the ephemeral service container."
-              exit 1
-              ;;
-          esac
-          if [ "$db" != "pharmacy_test_db" ]; then
-            echo "::error::Refusing database '$db'. Integration tests may only use pharmacy_test_db."
-            exit 1
-          fi
-          echo "Integration target OK: host=$host database=$db"
+          python3 - "$TEST_DATABASE_URL" <<'PYEOF'
+          import sys, urllib.parse as u
+
+          raw = sys.argv[1]
+          p = u.urlparse(raw)
+
+          if p.scheme not in ("postgresql", "postgres"):
+              sys.exit(f"::error::Refusing protocol '{p.scheme}'.")
+          if p.query or p.fragment:
+              sys.exit("::error::Refusing a connection string with query parameters or a fragment.")
+          if (p.hostname or "") not in ("127.0.0.1", "localhost", "::1"):
+              sys.exit(f"::error::Refusing non-local database host '{p.hostname}'.")
+          if u.unquote(p.path.lstrip("/")) != "pharmacy_test_db":
+              sys.exit(f"::error::Refusing database '{p.path.lstrip('/')}'.")
+
+          print(f"Integration target OK: {p.hostname}/{u.unquote(p.path.lstrip('/'))}")
+          PYEOF
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -260,21 +269,23 @@ jobs:
             exit 1
           fi
 
-          target="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); print(p.hostname or "", p.path.lstrip("/"))' "$TEST_DATABASE_URL")"
-          host="${target%% *}"
-          db="${target##* }"
-          case "$host" in
-            127.0.0.1|localhost|::1) ;;
-            *)
-              echo "::error::Refusing non-local database host '$host'. E2E may only use the ephemeral service container."
-              exit 1
-              ;;
-          esac
-          if [ "$db" != "pharmacy_test_db" ]; then
-            echo "::error::Refusing database '$db'. E2E may only use pharmacy_test_db."
-            exit 1
-          fi
-          echo "E2E prerequisites OK: host=$host database=$db"
+          python3 - "$TEST_DATABASE_URL" <<'PYEOF'
+          import sys, urllib.parse as u
+
+          raw = sys.argv[1]
+          p = u.urlparse(raw)
+
+          if p.scheme not in ("postgresql", "postgres"):
+              sys.exit(f"::error::Refusing protocol '{p.scheme}'.")
+          if p.query or p.fragment:
+              sys.exit("::error::Refusing a connection string with query parameters or a fragment.")
+          if (p.hostname or "") not in ("127.0.0.1", "localhost", "::1"):
+              sys.exit(f"::error::Refusing non-local database host '{p.hostname}'.")
+          if u.unquote(p.path.lstrip("/")) != "pharmacy_test_db":
+              sys.exit(f"::error::Refusing database '{p.path.lstrip('/')}'.")
+
+          print(f"E2E prerequisites OK: {p.hostname}/{u.unquote(p.path.lstrip('/'))}")
+          PYEOF
 
       - name: Checkout
         uses: actions/checkout@v7

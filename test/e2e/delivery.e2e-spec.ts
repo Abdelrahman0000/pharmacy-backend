@@ -538,6 +538,50 @@ describe('E2E delivery: OTP confirmation', () => {
     ).toBe(1);
   });
 
+  it('keeps the OTP non-expiring and never returns it over HTTP', async () => {
+    const r = await rig();
+
+    const started = await http
+      .patch(`/delivery/trips/${r.tripId}/start`)
+      .set(bearer(r.agent.token))
+      .expect(200);
+
+    const delivery = await prisma.delivery.findUniqueOrThrow({
+      where: { orderId: r.order.id },
+      select: { otpHash: true, otpExpiresAt: true },
+    });
+
+    expect(delivery.otpHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(delivery.otpExpiresAt).toBeNull();
+
+    const otp = ctx.email.latestDeliveryOtp(r.order.orderNumber);
+    const secret = process.env.DELIVERY_OTP_SECRET as string;
+
+    const startedBody = JSON.stringify(started.body);
+
+    expect(startedBody).not.toContain('otpHash');
+    expect(startedBody).not.toContain(delivery.otpHash);
+    expect(startedBody).not.toContain(secret);
+
+    const confirmed = await http
+      .patch(`/delivery/orders/${r.order.id}/confirm`)
+      .set(bearer(r.agent.token))
+      .send({ otp })
+      .expect(200);
+
+    const confirmedBody = JSON.stringify(confirmed.body);
+
+    expect(confirmedBody).not.toContain('otpHash');
+    expect(confirmedBody).not.toContain(secret);
+
+    const afterConfirm = await prisma.delivery.findUniqueOrThrow({
+      where: { orderId: r.order.id },
+      select: { otpHash: true, otpExpiresAt: true },
+    });
+
+    expect(afterConfirm.otpHash).toBeNull();
+  });
+
   it('rejects a malformed OTP payload', async () => {
     const r = await rig();
     await startTrip(r);

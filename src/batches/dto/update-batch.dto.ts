@@ -11,6 +11,9 @@ export class UpdateBatchDto {
   batchNumber :string
   @IsOptional()
   @IsDateString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'expiryDate must be a calendar date in YYYY-MM-DD format',
+  })
     expiryDate : string
 
 
