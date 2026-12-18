@@ -244,11 +244,11 @@ jobs:
           --health-retries 20
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
-      # Inert literals: non-empty only because the app calls getOrThrow at
-      # boot. No test sends real mail or calls an external service.
+      # Local values for a throwaway app instance on an ephemeral database. The
+      # suite overrides the email providers, so no third-party credential is
+      # needed and no request leaves the runner.
       JWT_SECRET: e2e-ci-jwt-secret
       JWT_EXPIRES_IN: 1h
-      RESEND_API_KEY: re_test_local_only
       FRONTEND_URL: http://localhost:3001
       DELIVERY_OTP_SECRET: e2e-ci-delivery-otp-secret
     steps:
@@ -258,7 +258,7 @@ jobs:
           set -euo pipefail
 
           missing=0
-          for name in JWT_SECRET JWT_EXPIRES_IN RESEND_API_KEY DELIVERY_OTP_SECRET FRONTEND_URL; do
+          for name in JWT_SECRET JWT_EXPIRES_IN DELIVERY_OTP_SECRET FRONTEND_URL; do
             if [ -z "${!name:-}" ]; then
               echo "::error::E2E requires $name. The application cannot boot without it."
               missing=1
