@@ -6,6 +6,7 @@ import { DeliveryService } from '../../src/delivery/delivery.service.js';
 import { CheckoutService } from '../../src/checkout/checkout.service.js';
 import { CartService } from '../../src/cart/cart.service.js';
 import { InventoryService } from '../../src/inventory/inventory.service.js';
+import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import type { EmailService } from '../../src/email/email.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { createClient, truncateAll } from './support/database.js';
@@ -36,14 +37,16 @@ const emailStub = {
   sendVerificationEmail: vi.fn().mockResolvedValue(undefined),
 } as unknown as EmailService;
 
+const notifications = new NotificationsService(client);
 const delivery = new DeliveryService(
   client,
   new InventoryService(client),
   emailStub,
   new ConfigService({ DELIVERY_OTP_SECRET: process.env.DELIVERY_OTP_SECRET }),
+  notifications,
 );
 const cart = new CartService(client);
-const checkout = new CheckoutService(client);
+const checkout = new CheckoutService(client, notifications);
 
 const FIXED_NOW = new Date('2026-06-17T09:00:00.000Z');
 

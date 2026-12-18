@@ -11,6 +11,7 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
 import { CartService } from '../../src/cart/cart.service.js';
 import { CheckoutService } from '../../src/checkout/checkout.service.js';
+import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import { OrdersService } from '../../src/orders/orders.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { createClient, truncateAll } from './support/database.js';
@@ -34,8 +35,9 @@ import {
 const prisma = createClient();
 const client = prisma as unknown as PrismaService;
 const cart = new CartService(client);
-const checkout = new CheckoutService(client);
-const orders = new OrdersService(client);
+const notifications = new NotificationsService(client);
+const checkout = new CheckoutService(client, notifications);
+const orders = new OrdersService(client, notifications);
 
 type Fixture = {
   branchA: number;
