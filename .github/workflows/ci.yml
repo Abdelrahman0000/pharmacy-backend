@@ -98,9 +98,10 @@ jobs:
       - name: Unit tests
         run: npm test
 
-  # Integration suite: 262 database-backed tests against a throwaway Postgres
-  # service container. This job never touches a shared database — the container
-  # is created per run, lives only for the job, and is destroyed with it.
+  # Integration suite: the database-backed tests run against a throwaway
+  # Postgres service container. This job never touches a shared database — the
+  # container is created per run, lives only for the job, and is destroyed with
+  # it. The count is deliberately not pinned here; it drifts as specs are added.
   #
   # It needs no repository secrets. test/integration/support/setup.ts supplies
   # inert defaults for JWT_SECRET, RESEND_API_KEY, DELIVERY_OTP_SECRET and
