@@ -117,11 +117,28 @@ function collectOtpKeys(value: unknown, path = '$'): string[] {
     return Object.entries(value as Record<string, unknown>).flatMap(
       ([key, entry]) => [
         ...(/otp/i.test(key) &&
-        !/^otp(EmailFailures|SentAt|ExpiresAt|Attempts|VerifiedAt)$/.test(key)
+        !/^(otp(EmailFailures|SentAt|ExpiresAt|Attempts|VerifiedAt)|invalidOtp)$/.test(
+          key,
+        )
           ? [`${path}.${key}`]
           : []),
         ...collectOtpKeys(entry, `${path}.${key}`),
       ],
+    );
+  }
+
+  return [];
+}
+
+function collectValuesForKey(value: unknown, key: string): unknown[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((entry) => collectValuesForKey(entry, key));
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).flatMap(
+      ([entryKey, entry]) =>
+        entryKey === key ? [entry] : collectValuesForKey(entry, key),
     );
   }
 
@@ -171,6 +188,13 @@ async function buildFixture() {
     expiryDate: daysFromNow(400),
   });
   await createInventory(prisma, branch.id, batch.id, 20);
+
+  const permission = await prisma.permission.create({
+    data: { code: 'MANAGE_DELIVERY', name: 'Manage delivery' },
+  });
+  await prisma.rolePermission.create({
+    data: { roleId: managerRole.id, permissionId: permission.id },
+  });
 
   const jobTitle = await createJobTitle(prisma, 'DELIVERY_AGENT');
   const manager = await createUser(prisma, managerRole.id);
@@ -230,6 +254,17 @@ function startTripRequest(tripId: number) {
     .patch(`/delivery/trips/${tripId}/start`)
     .set('Authorization', `Bearer ${f.driverToken}`)
     .send({});
+}
+
+function createTripRequest(payload: {
+  branchId: number;
+  driverId: number;
+  orderIds: number[];
+}) {
+  return request(app.getHttpServer())
+    .post('/delivery/trips')
+    .set('Authorization', `Bearer ${f.managerToken}`)
+    .send(payload);
 }
 
 function resendRequest(orderId: number) {
@@ -296,6 +331,58 @@ afterEach(() => {
 });
 
 describe('Delivery OTP exposure over HTTP', () => {
+  it('does not expose OTP material when a trip is created', async () => {
+    const order = await readyOrder();
+
+    const response = await createTripRequest({
+      branchId: f.branchId,
+      driverId: f.driverId,
+      orderIds: [order.id],
+    }).expect(201);
+
+    expect(response.body.id).toEqual(expect.any(Number));
+    expect(response.body.branchId).toBe(f.branchId);
+    expect(response.body.driverId).toBe(f.driverId);
+    expect(response.body.status).toBe('PLANNED');
+    expect(response.body.driver).toEqual(
+      expect.objectContaining({ id: f.driverId }),
+    );
+    expect(response.body.deliveries).toHaveLength(1);
+    expect(response.body.deliveries[0]).toEqual(
+      expect.objectContaining({
+        orderId: order.id,
+        stopOrder: 1,
+        status: 'ASSIGNED',
+      }),
+    );
+    expect(response.body.deliveries[0].order).toEqual(
+      expect.objectContaining({
+        id: order.id,
+        orderNumber: order.orderNumber,
+        totalAmount: expect.anything(),
+        paymentMethod: 'CASH_ON_DELIVERY',
+      }),
+    );
+
+    const body = JSON.stringify(response.body);
+    expect(body).not.toContain('otpEmails');
+    expect(
+      collectOtpKeys(response.body).filter(
+        (path) => !path.endsWith('.otpHash'),
+      ),
+    ).toEqual([]);
+
+    const hashes = collectValuesForKey(response.body, 'otpHash');
+    expect(hashes).toHaveLength(1);
+    expect(hashes.every((value) => value === null)).toBe(true);
+
+    const stored = await prisma.delivery.findUniqueOrThrow({
+      where: { orderId: order.id },
+    });
+    expect(stored.otpHash).toBeNull();
+    expect(otpCalls()).toHaveLength(0);
+  });
+
   it('sends the OTP to the customer email when the trip starts', async () => {
     const { order, trip } = await plannedTrip();
 
@@ -424,15 +511,39 @@ describe('Delivery OTP exposure over HTTP', () => {
   it('confirms the delivery with the OTP received by email', async () => {
     const { order, trip } = await plannedTrip();
     await startTripRequest(trip.id).expect(200);
+    const otp = otpAt(0);
 
-    const response = await confirmRequest(order.id, otpAt(0)).expect(200);
+    const response = await confirmRequest(order.id, otp).expect(200);
 
     expect(response.body.message).toBe('Delivery confirmed successfully');
+    expect(response.body.invalidOtp).toBe(false);
+    expect(response.body.orderId).toBe(order.id);
+    expect(response.body.saleId).toEqual(expect.any(Number));
+    expect(response.body.invoiceNumber).toBe(`DEL-${order.orderNumber}`);
+    expect(
+      new Date(response.body.deliveredAt).getTime(),
+    ).toBeGreaterThanOrEqual(FIXED_NOW.getTime());
+    expect(Object.keys(response.body).sort()).toEqual([
+      'deliveredAt',
+      'invalidOtp',
+      'invoiceNumber',
+      'message',
+      'orderId',
+      'saleId',
+    ]);
+
+    const body = JSON.stringify(response.body);
+    expect(body).not.toContain(otp);
+    expect(body).not.toContain('otpHash');
+    expect(body).not.toContain('otpEmails');
+    expect(collectOtpKeys(response.body)).toEqual([]);
+
     const stored = await prisma.delivery.findUniqueOrThrow({
       where: { orderId: order.id },
     });
     expect(stored.status).toBe('DELIVERED');
     expect(stored.otpHash).toBeNull();
+    expect(stored.otpExpiresAt).toBeNull();
     const sale = await prisma.sales.findUniqueOrThrow({
       where: { id: response.body.saleId },
     });
