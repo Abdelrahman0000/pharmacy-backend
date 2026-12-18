@@ -16,7 +16,11 @@ export class FindNotificationsDto {
   limit = 20;
 
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true')
+  @Transform(({ value }) => {
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    return value;
+  })
   @IsBoolean()
   unreadOnly?: boolean;
 }

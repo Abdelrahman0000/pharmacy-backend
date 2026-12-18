@@ -111,7 +111,7 @@ export class NotificationsService {
         orderId: params.orderId,
         type: NOTIFICATION_TYPES.ORDER_CREATED,
         title: 'Order received',
-        body: `We received your order ${params.orderNumber} and it is now being processed.`,
+        body: `We received your order ${params.orderNumber} and it is waiting to be prepared.`,
         dedupeKey: this.buildDedupeKey(
           'order',
           params.orderId,
