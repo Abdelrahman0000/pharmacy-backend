@@ -42,7 +42,14 @@ export function describeDatabaseTarget(rawUrl: string | undefined): string {
 
   const host = readHostname(url) || '<none>';
   const port = url.port || '5432';
-  const database = url.pathname.slice(1) || '<none>';
+
+  let database: string;
+
+  try {
+    database = readDatabase(url);
+  } catch {
+    database = url.pathname.slice(1) || '<none>';
+  }
 
   return `${host}:${port}/${database}`;
 }

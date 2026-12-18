@@ -200,6 +200,14 @@ describe('assertLocalTestDatabase', () => {
     ).toThrow(/received "pharmacy_test_db\/\.\.\/other"/);
   });
 
+  it('rejects a percent-encoded hostname that pg would decode', () => {
+    // new URL() keeps the escape, pg-connection-string decodes it to localhost.
+    // The mismatch is refused rather than silently treated as local.
+    expect(() =>
+      assertLocalTestDatabase('postgresql://%6cocalhost:5432/pharmacy_test_db'),
+    ).toThrow(/non-local database host "%6cocalhost"/);
+  });
+
   it('rejects an empty host', () => {
     expect(() =>
       assertLocalTestDatabase('postgresql:///pharmacy_test_db'),
@@ -231,6 +239,14 @@ describe('describeDatabaseTarget', () => {
   it('defaults to port 5432 when none is given', () => {
     expect(
       describeDatabaseTarget('postgresql://localhost/pharmacy_test_db'),
+    ).toBe('localhost:5432/pharmacy_test_db');
+  });
+
+  it('decodes the database name the same way the validator does', () => {
+    expect(
+      describeDatabaseTarget(
+        'postgresql://postgres:postgres@localhost:5432/pharmacy%5Ftest%5Fdb',
+      ),
     ).toBe('localhost:5432/pharmacy_test_db');
   });
 
