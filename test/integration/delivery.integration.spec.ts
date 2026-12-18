@@ -371,6 +371,165 @@ describe('Delivery trip lifecycle and OTP', () => {
   });
 });
 
+describe('Delivery OTP lifecycle', () => {
+  function lastOtpEmail() {
+    const calls = (emailStub.sendDeliveryOtpEmail as unknown as { mock: { calls: unknown[][] } })
+      .mock.calls;
+    return calls[calls.length - 1][1] as string;
+  }
+
+  function advanceSeconds(seconds: number) {
+    vi.setSystemTime(new Date(FIXED_NOW.getTime() + seconds * 1000));
+  }
+
+  it('confirms a delivery with a valid OTP', async () => {
+    const { order, otp } = await runningTrip(2);
+    advanceSeconds(60);
+
+    const confirmed = await delivery.confirmDelivery(fixture.driverId, order.id, { otp });
+
+    expect(confirmed.message).toBe('Delivery confirmed successfully');
+    expect(confirmed.invalidOtp).toBe(false);
+    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    expect(stored.status).toBe('DELIVERED');
+    const sale = await prisma.sales.findUniqueOrThrow({ where: { id: confirmed.saleId } });
+    expect(sale.userId).toBe(fixture.customerId);
+  });
+
+  it('keeps the OTP valid after a long period until it is used', async () => {
+    const { order, otp } = await runningTrip(2);
+    const issued = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    advanceSeconds(60 * 60 * 24 * 30);
+
+    const beforeConfirm = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+
+    expect(beforeConfirm.otpHash).toBe(issued.otpHash);
+    expect(beforeConfirm.otpExpiresAt).toBeNull();
+    expect(beforeConfirm.status).toBe('PICKED_UP');
+    expect(beforeConfirm.otpAttempts).toBe(0);
+
+    const confirmed = await delivery.confirmDelivery(fixture.driverId, order.id, { otp });
+
+    expect(confirmed.message).toBe('Delivery confirmed successfully');
+    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    expect(stored.status).toBe('DELIVERED');
+    expect(stored.otpVerifiedAt).not.toBeNull();
+  });
+
+  it('rejects a second confirmation after the OTP was used', async () => {
+    const { order, otp } = await runningTrip(2);
+    await delivery.confirmDelivery(fixture.driverId, order.id, { otp });
+
+    await expect(
+      delivery.confirmDelivery(fixture.driverId, order.id, { otp }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(await prisma.sales.count()).toBe(1);
+  });
+
+  it('rejects the previous OTP after a resend', async () => {
+    const { order, otp: originalOtp } = await runningTrip();
+    await prisma.delivery.updateMany({
+      where: { orderId: order.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    await delivery.resendDeliveryOtp(fixture.driverId, order.id);
+    const resentOtp = lastOtpEmail();
+
+    expect(resentOtp).not.toBe(originalOtp);
+    await expect(
+      delivery.confirmDelivery(fixture.driverId, order.id, { otp: originalOtp }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    const confirmed = await delivery.confirmDelivery(fixture.driverId, order.id, {
+      otp: resentOtp,
+    });
+    expect(confirmed.message).toBe('Delivery confirmed successfully');
+    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    expect(stored.status).toBe('DELIVERED');
+  });
+
+  it('issues a new OTP on resend without applying an expiry', async () => {
+    const { order } = await runningTrip();
+    const initial = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    await prisma.delivery.update({
+      where: { id: initial.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    await delivery.resendDeliveryOtp(fixture.driverId, order.id);
+
+    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+
+    expect(stored.otpHash).not.toBe(initial.otpHash);
+    expect(stored.otpExpiresAt).toBeNull();
+    expect(stored.otpAttempts).toBe(0);
+  });
+
+  it('keeps the resent OTP valid after a long period', async () => {
+    const { order } = await runningTrip();
+    await prisma.delivery.updateMany({
+      where: { orderId: order.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    await delivery.resendDeliveryOtp(fixture.driverId, order.id);
+    const resentOtp = lastOtpEmail();
+    advanceSeconds(60 * 60 * 24 * 30);
+
+    const confirmed = await delivery.confirmDelivery(fixture.driverId, order.id, {
+      otp: resentOtp,
+    });
+
+    expect(confirmed.message).toBe('Delivery confirmed successfully');
+  });
+
+  it('does not let a resend unlock a locked OTP', async () => {
+    const { order } = await runningTrip();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expect(
+        delivery.confirmDelivery(fixture.driverId, order.id, { otp: '000000' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    }
+    await prisma.delivery.updateMany({
+      where: { orderId: order.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    await expect(
+      delivery.resendDeliveryOtp(fixture.driverId, order.id),
+    ).rejects.toThrow('OTP is unavailable');
+    expect(await prisma.sales.count()).toBe(0);
+  });
+
+  it('does not accept an OTP once the trip is no longer in progress', async () => {
+    const { order, trip, otp } = await runningTrip();
+    await prisma.deliveryTrip.update({
+      where: { id: trip.id },
+      data: { status: 'COMPLETED' },
+    });
+
+    await expect(
+      delivery.confirmDelivery(fixture.driverId, order.id, { otp }),
+    ).rejects.toThrow('Trip is not in progress');
+    expect(await prisma.sales.count()).toBe(0);
+  });
+
+  it('does not return the plaintext OTP from a resend', async () => {
+    const { order } = await runningTrip();
+    await prisma.delivery.updateMany({
+      where: { orderId: order.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    const result = await delivery.resendDeliveryOtp(fixture.driverId, order.id);
+    const resentOtp = lastOtpEmail();
+
+    expect(result).not.toHaveProperty('otp');
+    expect(JSON.stringify(result)).not.toContain(resentOtp);
+  });
+});
+
 describe('Cash collection', () => {
   it('collects the order total once for a delivered cash order', async () => {
     const { order, otp } = await runningTrip(2);
