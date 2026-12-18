@@ -86,7 +86,8 @@ describe('Permission lifecycle over HTTP', () => {
 
     await prisma.role.update({ where: { id: role.id }, data: { isActive: false } });
 
-    await listOrders(tokenFor(user)).expect(403);
+    const response = await listOrders(tokenFor(user)).expect(401);
+    expect(response.body.message).toBe('Role is deactivated');
   });
 
   it('does not leak permissions across roles', async () => {

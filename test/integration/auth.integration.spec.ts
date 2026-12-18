@@ -56,7 +56,6 @@ describe('AuthService.register', () => {
       email,
       phone: '+201111111111',
       password: 'SuperSecret1',
-      address: 'Cairo',
     });
 
     const stored = await prisma.user.findUnique({ where: { email } });
@@ -79,7 +78,6 @@ describe('AuthService.register', () => {
       email,
       phone: '+201111111112',
       password: 'SuperSecret1',
-      address: 'Cairo',
     });
 
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
@@ -107,7 +105,6 @@ describe('AuthService.register', () => {
         email,
         phone: '+201111111113',
         password: 'SuperSecret1',
-        address: 'Cairo',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
@@ -122,7 +119,6 @@ describe('AuthService.register', () => {
         email: `dupe2-${uniqueSuffix()}@example.com`,
         phone,
         password: 'SuperSecret1',
-        address: 'Cairo',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });

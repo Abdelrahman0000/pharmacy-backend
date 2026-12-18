@@ -172,7 +172,11 @@ describe('BranchProductsService', () => {
     await createBranchProduct(prisma, branch.id, product.id);
 
     await expect(
-      branchProducts.create({ branchId: branch.id, productId: product.id, sellingPrice: '12.00' }, 5, []),
+      branchProducts.create(
+        { branchId: branch.id, productId: product.id, sellingPrice: '12.00' },
+        'COMPANY_OWNER',
+        [],
+      ),
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
@@ -181,7 +185,11 @@ describe('BranchProductsService', () => {
     const product = await createProduct(prisma, { isActive: false });
 
     await expect(
-      branchProducts.create({ branchId: branch.id, productId: product.id, sellingPrice: '12.00' }, 5, []),
+      branchProducts.create(
+        { branchId: branch.id, productId: product.id, sellingPrice: '12.00' },
+        'COMPANY_OWNER',
+        [],
+      ),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
@@ -190,7 +198,11 @@ describe('BranchProductsService', () => {
     const product = await createProduct(prisma);
 
     await expect(
-      branchProducts.create({ branchId: branch.id, productId: product.id, sellingPrice: '12.00' }, 4, [999]),
+      branchProducts.create(
+        { branchId: branch.id, productId: product.id, sellingPrice: '12.00' },
+        'BRANCH_MANAGER',
+        [999],
+      ),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
@@ -202,8 +214,8 @@ describe('BranchProductsService', () => {
     const otherProduct = await createProduct(prisma);
     await createBranchProduct(prisma, other.id, otherProduct.id);
 
-    const scoped = await branchProducts.findAllForManagement(4, [allowed.id]);
-    const global = await branchProducts.findAllForManagement(5, []);
+    const scoped = await branchProducts.findAllForManagement('BRANCH_MANAGER', [allowed.id]);
+    const global = await branchProducts.findAllForManagement('COMPANY_OWNER', []);
 
     expect(scoped.map((item) => item.id)).toEqual([allowedRow.id]);
     expect(global).toHaveLength(2);
@@ -214,7 +226,7 @@ describe('BranchProductsService', () => {
     const product = await createProduct(prisma);
     const row = await createBranchProduct(prisma, branch.id, product.id);
 
-    await expect(branchProducts.update(row.id, {}, 5, [])).rejects.toBeInstanceOf(
+    await expect(branchProducts.update(row.id, {}, 'COMPANY_OWNER', [])).rejects.toBeInstanceOf(
       BadRequestException,
     );
   });
@@ -227,7 +239,7 @@ describe('BranchProductsService', () => {
     const updated = await branchProducts.update(
       row.id,
       { sellingPrice: '25.50', isAvailable: false },
-      5,
+      'COMPANY_OWNER',
       [],
     );
 
@@ -240,7 +252,7 @@ describe('BranchProductsService', () => {
     const product = await createProduct(prisma);
     const row = await createBranchProduct(prisma, branch.id, product.id);
 
-    await branchProducts.remove(row.id, 5, []);
+    await branchProducts.remove(row.id, 'COMPANY_OWNER', []);
 
     expect(await prisma.branchProduct.count({ where: { id: row.id } })).toBe(0);
   });

@@ -83,6 +83,15 @@ describe('PermissionsGuard', () => {
     ).rejects.toThrow('You do not have permission to access this resource');
   });
 
+  it('denies every permission when the role itself is deactivated', async () => {
+    await grantPermissions(prisma, employeeRoleId, ['VIEW_ORDERS']);
+    await prisma.role.update({ where: { id: employeeRoleId }, data: { isActive: false } });
+
+    await expect(
+      guard.canActivate(contextFor({ userId: 1, roleId: employeeRoleId }, ['VIEW_ORDERS'])),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('ignores permissions that were deactivated', async () => {
     await grantPermissions(prisma, employeeRoleId, ['VIEW_ORDERS']);
     await prisma.permission.update({ where: { code: 'VIEW_ORDERS' }, data: { isActive: false } });
@@ -101,7 +110,12 @@ describe('JwtStrategy.validate', () => {
 
     const result = await strategy.validate({ sub: user.id });
 
-    expect(result).toEqual({ userId: user.id, roleId: employeeRoleId, branchIds: [branch.id] });
+    expect(result).toEqual({
+      userId: user.id,
+      roleId: employeeRoleId,
+      role: 'EMPLOYEE',
+      branchIds: [branch.id],
+    });
   });
 
   it('excludes branches whose assignment has ended', async () => {
@@ -116,6 +130,13 @@ describe('JwtStrategy.validate', () => {
     const result = await strategy.validate({ sub: user.id });
 
     expect(result.branchIds).toEqual([active.id]);
+  });
+
+  it('rejects a user whose role was deactivated', async () => {
+    const user = await createUser(prisma, employeeRoleId);
+    await prisma.role.update({ where: { id: employeeRoleId }, data: { isActive: false } });
+
+    await expect(strategy.validate({ sub: user.id })).rejects.toThrow('Role is deactivated');
   });
 
   it('rejects a deactivated user', async () => {
@@ -135,16 +156,16 @@ describe('UsersService authorization', () => {
 
     expect(customerRoleId).toBe(3);
 
-    await expect(users.findAllUsers(customer.id, customerRoleId, [])).rejects.toBeInstanceOf(
+    await expect(users.findAllUsers(customer.id, 'CUSTOMER', [])).rejects.toBeInstanceOf(
       ForbiddenException,
     );
   });
 
-  it('forbids an employee role id outside the hardcoded manager set', async () => {
+  it('forbids an employee from listing the user directory', async () => {
     const employee = await createUser(prisma, employeeRoleId);
 
     await expect(
-      users.findAllUsers(employee.id, employeeRoleId, []),
+      users.findAllUsers(employee.id, 'EMPLOYEE', []),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
@@ -154,7 +175,7 @@ describe('UsersService authorization', () => {
     const target = await createUser(prisma, employeeRoleId);
     await assignBranch(prisma, target.id, otherBranch.id);
 
-    await expect(users.findUserById(target.id, manager.id, 4, [])).rejects.toThrow(
+    await expect(users.findUserById(target.id, manager.id, 'BRANCH_MANAGER', [])).rejects.toThrow(
       `User with id ${target.id} not found`,
     );
   });

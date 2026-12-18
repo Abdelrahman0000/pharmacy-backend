@@ -101,6 +101,21 @@ describe('HTTP: authentication', () => {
     );
   });
 
+  it('rejects registration that still sends the removed address field', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({
+        name: 'Test User',
+        email: `user-${uniqueSuffix()}@example.com`,
+        password: 'Password123!',
+        phone: '+201000000000',
+        address: 'Cairo',
+      })
+      .expect(400);
+
+    expect(JSON.stringify(response.body.message)).toContain('address');
+  });
+
   it('rejects registration with a short password', async () => {
     const response = await request(app.getHttpServer())
       .post('/auth/register')
