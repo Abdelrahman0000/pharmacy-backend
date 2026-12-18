@@ -57,9 +57,15 @@ export async function truncateAll(client: PrismaClient): Promise<void> {
     return;
   }
 
-  const list = tables.map((table) => `"public"."${table.tablename}"`).join(', ');
+  const list = tables
+    .map((table) => `"public"."${table.tablename}"`)
+    .join(', ');
 
-  await client.$executeRawUnsafe(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`);
+  assertClientMatchesValidatedTarget(client);
+
+  await client.$executeRawUnsafe(
+    `TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`,
+  );
 }
 
 export async function seedRoles(client: PrismaClient) {

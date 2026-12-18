@@ -48,7 +48,7 @@ export function describeDatabaseTarget(rawUrl: string | undefined): string {
   try {
     database = readDatabase(url);
   } catch {
-    database = url.pathname.slice(1) || '<none>';
+    database = '<malformed>';
   }
 
   return `${host}:${port}/${database}`;

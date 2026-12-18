@@ -258,6 +258,12 @@ describe('describeDatabaseTarget', () => {
     ).not.toContain('supersecret');
   });
 
+  it('never echoes an undecodable pathname', () => {
+    expect(
+      describeDatabaseTarget('postgresql://localhost:5432/pharmacy%ZZdb'),
+    ).toBe('localhost:5432/<malformed>');
+  });
+
   it('handles unset and unparseable input', () => {
     expect(describeDatabaseTarget(undefined)).toBe('<unset>');
     expect(describeDatabaseTarget('not a url')).toBe('<unparseable>');
