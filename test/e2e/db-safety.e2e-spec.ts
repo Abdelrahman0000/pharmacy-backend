@@ -374,10 +374,10 @@ describe('E2E safety: database invariants', () => {
           reservedQuantity: 0,
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: 'P2002' });
   });
 
-  it('enforces a unique invoice number per order', async () => {
+  it('enforces a globally unique invoice number', async () => {
     const setup = await seedDeliverySetup(prisma, { quantity: 5 });
 
     await prisma.sales.create({

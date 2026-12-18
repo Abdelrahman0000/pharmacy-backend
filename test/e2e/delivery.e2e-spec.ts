@@ -825,9 +825,13 @@ describe('E2E delivery: failed delivery and returns', () => {
     await http
       .patch(`/delivery/orders/${r.order.id}/fail`)
       .set(bearer(r.agent.token))
-      .send({ reason: 'CUSTOMER_ABSENT' });
+      .send({ reason: 'CUSTOMER_ABSENT' })
+      .expect(200);
 
-    await http.patch(`/delivery/trips/${r.tripId}/return`).set(bearer(r.agent.token));
+    await http
+      .patch(`/delivery/trips/${r.tripId}/return`)
+      .set(bearer(r.agent.token))
+      .expect(200);
 
     const cashier = await seedStaff(prisma, 'EMPLOYEE', {
       branchId: r.setup.branchId,
