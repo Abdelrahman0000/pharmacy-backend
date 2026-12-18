@@ -32,7 +32,7 @@ describe('truncateAll target binding', () => {
         'postgresql://postgres:postgres@localhost:5432/pharmacy_test_db';
 
       await expect(truncateAll(client)).rejects.toThrow(
-        /DATABASE_URL now targets localhost\/pharmacy_test_db, but this client was created for 127\.0\.0\.1\/pharmacy_test_db/,
+        /DATABASE_URL changed since this client was created \(127\.0\.0\.1:5432\/pharmacy_test_db -> localhost:5432\/pharmacy_test_db\)/,
       );
     } finally {
       await client.$disconnect();
@@ -50,6 +50,57 @@ describe('truncateAll target binding', () => {
 
       await expect(truncateAll(client)).rejects.toThrow(
         /non-local database host "db\.example\.com"/,
+      );
+    } finally {
+      await client.$disconnect();
+    }
+  });
+
+  it('refuses when only the port changed', async () => {
+    process.env.DATABASE_URL =
+      'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db';
+    const client = createClient();
+
+    try {
+      process.env.DATABASE_URL =
+        'postgresql://postgres:postgres@127.0.0.1:5433/pharmacy_test_db';
+
+      await expect(truncateAll(client)).rejects.toThrow(
+        /DATABASE_URL changed since this client was created \(127\.0\.0\.1:5432\/pharmacy_test_db -> 127\.0\.0\.1:5433\/pharmacy_test_db\)/,
+      );
+    } finally {
+      await client.$disconnect();
+    }
+  });
+
+  it('refuses when only the credentials changed', async () => {
+    process.env.DATABASE_URL =
+      'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db';
+    const client = createClient();
+
+    try {
+      process.env.DATABASE_URL =
+        'postgresql://postgres:different@127.0.0.1:5432/pharmacy_test_db';
+
+      await expect(truncateAll(client)).rejects.toThrow(
+        /DATABASE_URL changed since this client was created \(credentials differ for 127\.0\.0\.1:5432\/pharmacy_test_db\)/,
+      );
+    } finally {
+      await client.$disconnect();
+    }
+  });
+
+  it('never echoes credentials in the refusal message', async () => {
+    process.env.DATABASE_URL =
+      'postgresql://postgres:supersecret@127.0.0.1:5432/pharmacy_test_db';
+    const client = createClient();
+
+    try {
+      process.env.DATABASE_URL =
+        'postgresql://postgres:anothersecret@127.0.0.1:5432/pharmacy_test_db';
+
+      await expect(truncateAll(client)).rejects.toThrow(
+        /^(?!.*secret).*credentials differ.*$/s,
       );
     } finally {
       await client.$disconnect();

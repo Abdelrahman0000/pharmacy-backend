@@ -27,6 +27,26 @@ function readDatabase(url: URL): string {
   }
 }
 
+export function describeDatabaseTarget(rawUrl: string | undefined): string {
+  if (!rawUrl) {
+    return '<unset>';
+  }
+
+  let url: URL;
+
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return '<unparseable>';
+  }
+
+  const host = readHostname(url) || '<none>';
+  const port = url.port || '5432';
+  const database = url.pathname.slice(1) || '<none>';
+
+  return `${host}:${port}/${database}`;
+}
+
 export function assertLocalTestDatabase(
   rawUrl: string | undefined,
 ): DatabaseTarget {

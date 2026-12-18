@@ -1,35 +1,46 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../../src/generated/prisma/client.js';
-import { assertLocalTestDatabase, DatabaseTarget } from './database-target.js';
+import {
+  assertLocalTestDatabase,
+  describeDatabaseTarget,
+} from './database-target.js';
 
-const clientTargets = new WeakMap<PrismaClient, DatabaseTarget>();
+const clientConnections = new WeakMap<PrismaClient, string>();
 
 export function createClient(): PrismaClient {
-  const connectionString = process.env.DATABASE_URL;
-  const target = assertLocalTestDatabase(connectionString);
+  const connectionString = process.env.DATABASE_URL ?? '';
+
+  assertLocalTestDatabase(connectionString);
 
   const adapter = new PrismaPg({ connectionString });
   const client = new PrismaClient({ adapter });
 
-  clientTargets.set(client, target);
+  clientConnections.set(client, connectionString);
 
   return client;
 }
 
 function assertClientMatchesValidatedTarget(client: PrismaClient): void {
-  const target = clientTargets.get(client);
+  const connectionString = clientConnections.get(client);
 
-  if (!target) {
+  if (connectionString === undefined) {
     throw new Error(
       'Refusing to truncate: this client was not created by createClient()',
     );
   }
 
-  const current = assertLocalTestDatabase(process.env.DATABASE_URL);
+  const current = process.env.DATABASE_URL ?? '';
 
-  if (current.host !== target.host || current.database !== target.database) {
+  assertLocalTestDatabase(current);
+
+  if (current !== connectionString) {
+    const before = describeDatabaseTarget(connectionString);
+    const after = describeDatabaseTarget(current);
+
     throw new Error(
-      `Refusing to truncate: DATABASE_URL now targets ${current.host}/${current.database}, but this client was created for ${target.host}/${target.database}`,
+      before === after
+        ? `Refusing to truncate: DATABASE_URL changed since this client was created (credentials differ for ${before})`
+        : `Refusing to truncate: DATABASE_URL changed since this client was created (${before} -> ${after})`,
     );
   }
 }

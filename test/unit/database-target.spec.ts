@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { assertLocalTestDatabase } from '../integration/support/database-target.js';
+import {
+  assertLocalTestDatabase,
+  describeDatabaseTarget,
+} from '../integration/support/database-target.js';
 
 describe('assertLocalTestDatabase', () => {
   it('accepts a valid local PostgreSQL connection string', () => {
@@ -213,5 +216,34 @@ describe('assertLocalTestDatabase', () => {
     expect(
       assertLocalTestDatabase('postgresql://LOCALHOST:5432/pharmacy_test_db'),
     ).toEqual({ host: 'localhost', database: 'pharmacy_test_db' });
+  });
+});
+
+describe('describeDatabaseTarget', () => {
+  it('renders host, port and database', () => {
+    expect(
+      describeDatabaseTarget(
+        'postgresql://postgres:postgres@127.0.0.1:5433/pharmacy_test_db',
+      ),
+    ).toBe('127.0.0.1:5433/pharmacy_test_db');
+  });
+
+  it('defaults to port 5432 when none is given', () => {
+    expect(
+      describeDatabaseTarget('postgresql://localhost/pharmacy_test_db'),
+    ).toBe('localhost:5432/pharmacy_test_db');
+  });
+
+  it('never includes credentials', () => {
+    expect(
+      describeDatabaseTarget(
+        'postgresql://postgres:supersecret@localhost:5432/pharmacy_test_db',
+      ),
+    ).not.toContain('supersecret');
+  });
+
+  it('handles unset and unparseable input', () => {
+    expect(describeDatabaseTarget(undefined)).toBe('<unset>');
+    expect(describeDatabaseTarget('not a url')).toBe('<unparseable>');
   });
 });
