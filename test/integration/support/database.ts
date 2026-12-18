@@ -1,17 +1,41 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../../src/generated/prisma/client.js';
-import { assertLocalTestDatabase } from './database-target.js';
+import { assertLocalTestDatabase, DatabaseTarget } from './database-target.js';
+
+const clientTargets = new WeakMap<PrismaClient, DatabaseTarget>();
 
 export function createClient(): PrismaClient {
-  const adapter = new PrismaPg({
-    connectionString: process.env.DATABASE_URL,
-  });
+  const connectionString = process.env.DATABASE_URL;
+  const target = assertLocalTestDatabase(connectionString);
 
-  return new PrismaClient({ adapter });
+  const adapter = new PrismaPg({ connectionString });
+  const client = new PrismaClient({ adapter });
+
+  clientTargets.set(client, target);
+
+  return client;
+}
+
+function assertClientMatchesValidatedTarget(client: PrismaClient): void {
+  const target = clientTargets.get(client);
+
+  if (!target) {
+    throw new Error(
+      'Refusing to truncate: this client was not created by createClient()',
+    );
+  }
+
+  const current = assertLocalTestDatabase(process.env.DATABASE_URL);
+
+  if (current.host !== target.host || current.database !== target.database) {
+    throw new Error(
+      `Refusing to truncate: DATABASE_URL now targets ${current.host}/${current.database}, but this client was created for ${target.host}/${target.database}`,
+    );
+  }
 }
 
 export async function truncateAll(client: PrismaClient): Promise<void> {
-  assertLocalTestDatabase(process.env.DATABASE_URL);
+  assertClientMatchesValidatedTarget(client);
 
   const tables = await client.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables

@@ -46,6 +46,21 @@ export function assertLocalTestDatabase(
     );
   }
 
+  // pg-connection-string copies every search param onto the config and lets
+  // ?host= win over the URL hostname, so a validated URL is not the URL pg
+  // connects to once a query string is present. Nothing here needs one.
+  if (url.search !== '') {
+    throw new Error(
+      `TEST_DATABASE_URL must not carry query parameters, received "${url.search}"`,
+    );
+  }
+
+  if (url.hash !== '') {
+    throw new Error(
+      `TEST_DATABASE_URL must not carry a URL fragment, received "${url.hash}"`,
+    );
+  }
+
   const host = readHostname(url);
 
   if (!LOCAL_DATABASE_HOSTS.includes(host)) {

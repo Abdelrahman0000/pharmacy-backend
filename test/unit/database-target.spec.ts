@@ -117,6 +117,86 @@ describe('assertLocalTestDatabase', () => {
     ).toThrow(/received "pharmacy_test_db\/extra"/);
   });
 
+  it('rejects a host query parameter that overrides the URL host', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?host=db.example.com',
+      ),
+    ).toThrow(/must not carry query parameters/);
+  });
+
+  it('rejects a hostaddr query parameter', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?hostaddr=203.0.113.10',
+      ),
+    ).toThrow(/must not carry query parameters/);
+  });
+
+  it('rejects a port query parameter', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?port=5432',
+      ),
+    ).toThrow(/must not carry query parameters/);
+
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?port=6543',
+      ),
+    ).toThrow(/must not carry query parameters/);
+  });
+
+  it('rejects a user query parameter', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?user=root',
+      ),
+    ).toThrow(/must not carry query parameters/);
+  });
+
+  it('rejects any combination of query parameters', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?host=db.example.com&port=6543&user=root',
+      ),
+    ).toThrow(/must not carry query parameters/);
+  });
+
+  it('rejects a URL fragment', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db#db.example.com',
+      ),
+    ).toThrow(/must not carry a URL fragment/);
+  });
+
+  it('accepts a trailing question mark or hash with no content', () => {
+    expect(
+      assertLocalTestDatabase('postgresql://localhost:5432/pharmacy_test_db?'),
+    ).toEqual({ host: 'localhost', database: 'pharmacy_test_db' });
+
+    expect(
+      assertLocalTestDatabase('postgresql://localhost:5432/pharmacy_test_db#'),
+    ).toEqual({ host: 'localhost', database: 'pharmacy_test_db' });
+  });
+
+  it('rejects a percent-encoded extra database path segment', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://localhost:5432/pharmacy_test_db%2Fextra',
+      ),
+    ).toThrow(/received "pharmacy_test_db\/extra"/);
+  });
+
+  it('rejects a percent-encoded path traversal', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://localhost:5432/pharmacy_test_db%2F..%2Fother',
+      ),
+    ).toThrow(/received "pharmacy_test_db\/\.\.\/other"/);
+  });
+
   it('accepts an upper case localhost', () => {
     expect(
       assertLocalTestDatabase('postgresql://LOCALHOST:5432/pharmacy_test_db'),
