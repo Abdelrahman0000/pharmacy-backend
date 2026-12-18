@@ -526,9 +526,8 @@ describe('E2E checkout: idempotency', () => {
       ),
     );
 
-    const created = attempts.filter((response) => response.status === 201);
-
-    expect(created.length).toBeGreaterThanOrEqual(1);
+    expect(attempts.map((response) => response.status)).toEqual([201, 201, 201, 201, 201]);
+    expect(new Set(attempts.map((response) => response.body.id)).size).toBe(1);
     expect(await prisma.order.count()).toBe(1);
     expect(await prisma.orderItemAllocation.count()).toBe(1);
 

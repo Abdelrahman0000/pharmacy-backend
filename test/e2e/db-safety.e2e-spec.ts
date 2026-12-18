@@ -444,7 +444,7 @@ describe('E2E safety: database invariants', () => {
 
   it('rolls back the whole checkout when a later item cannot be allocated', async () => {
     const setup = await seedDeliverySetup(prisma, { quantity: 10 });
-    const scarce = await seedStock(prisma, setup.branchId, { quantity: 0 });
+    const scarce = await seedStock(prisma, setup.branchId, { quantity: 5 });
 
     await http
       .post('/cart/items')
@@ -456,15 +456,38 @@ describe('E2E safety: database invariants', () => {
       .post('/cart/items')
       .set(bearer(setup.customer.token))
       .send({ branchId: setup.branchId, productId: scarce.productId, quantity: 1 })
-      .expect(400);
+      .expect(201);
 
-    expect(await prisma.cartItem.count()).toBe(1);
+    // Drained after the cart was filled, so the failure happens inside checkout
+    // after the first item has already been allocated.
+    await prisma.inventory.update({
+      where: { id: scarce.inventoryId },
+      data: { quantity: 0 },
+    });
 
-    const inventory = await prisma.inventory.findUniqueOrThrow({
+    const response = await http
+      .post('/checkout')
+      .set(bearer(setup.customer.token))
+      .set('idempotency-key', `key-${uniqueSuffix()}`)
+      .send({
+        addressId: setup.customer.addressId,
+        service: 'STANDARD',
+        recipientName: 'E2E Recipient',
+        recipientPhone: '+201000000000',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toMatch(/Insufficient online stock/);
+    expect(await prisma.order.count()).toBe(0);
+    expect(await prisma.orderItem.count()).toBe(0);
+    expect(await prisma.orderItemAllocation.count()).toBe(0);
+    expect(await prisma.cartItem.count()).toBe(2);
+
+    const allocated = await prisma.inventory.findUniqueOrThrow({
       where: { id: setup.stock.inventoryId },
       select: { reservedQuantity: true },
     });
-    expect(inventory.reservedQuantity).toBe(0);
-    expect(await prisma.order.count()).toBe(0);
+
+    expect(allocated.reservedQuantity).toBe(0);
   });
 });

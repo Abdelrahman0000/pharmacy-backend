@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 
 import type { TestApplication } from './support/app.js';
@@ -230,8 +231,18 @@ describe('E2E auth: token validation', () => {
 
   it('rejects a token signed with a different secret', async () => {
     const customer = await seedCustomer(prisma);
-    const forged = signTokenFor(customer.id);
-    const tampered = `${forged.slice(0, -3)}abc`;
+    const forged = new JwtService({ secret: 'attacker-secret' }).sign({
+      sub: customer.id,
+    });
+
+    const response = await http().get('/cart').set(bearer(forged));
+
+    expect(response.status).toBe(401);
+  });
+
+  it('rejects a token whose signature was tampered with', async () => {
+    const customer = await seedCustomer(prisma);
+    const tampered = `${signTokenFor(customer.id).slice(0, -3)}abc`;
 
     const response = await http().get('/cart').set(bearer(tampered));
 

@@ -519,7 +519,7 @@ describe('E2E delivery: OTP confirmation', () => {
       select: { otpAttempts: true, otpHash: true },
     });
 
-    expect(delivery.otpAttempts).toBeGreaterThanOrEqual(5);
+    expect(delivery.otpAttempts).toBe(5);
     expect(delivery.otpHash).toBeNull();
 
     const correct = ctx.email.latestDeliveryOtp(r.order.orderNumber);
