@@ -5,6 +5,7 @@ import { createHmac } from 'node:crypto';
 
 import { DeliveryService } from '../../src/delivery/delivery.service.js';
 import { InventoryService } from '../../src/inventory/inventory.service.js';
+import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import { CartService } from '../../src/cart/cart.service.js';
 import { CheckoutService } from '../../src/checkout/checkout.service.js';
 import { OrdersService } from '../../src/orders/orders.service.js';
@@ -42,13 +43,15 @@ const config = new ConfigService({
 });
 
 const cart = new CartService(client);
-const checkout = new CheckoutService(client);
-const orders = new OrdersService(client);
+const notifications = new NotificationsService(client);
+const checkout = new CheckoutService(client, notifications);
+const orders = new OrdersService(client, notifications);
 const delivery = new DeliveryService(
   client,
   new InventoryService(client),
   emailStub,
   config,
+  notifications,
 );
 
 const FIXED_NOW = new Date('2026-06-17T09:00:00.000Z');

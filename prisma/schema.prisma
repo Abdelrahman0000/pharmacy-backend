@@ -903,4 +903,6 @@ model Notification {
 
   @@index([userId, createdAt])
   @@index([dedupeKey, createdAt])
+  @@index([userId, isRead, createdAt])
+  @@unique([userId, dedupeKey])
 }

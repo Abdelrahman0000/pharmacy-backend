@@ -10,6 +10,7 @@ import { AppModule } from '../../src/app.module.js';
 import { DeliveryService } from '../../src/delivery/delivery.service.js';
 import type { EmailService } from '../../src/email/email.service.js';
 import { InventoryService } from '../../src/inventory/inventory.service.js';
+import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { createClient, truncateAll } from './support/database.js';
 import {
@@ -279,13 +280,20 @@ describe('HTTP: customer address ownership', () => {
 
 describe('DeliveryService address primary rules', () => {
   const inventory = new InventoryService(client);
+  const notifications = new NotificationsService(client);
   const email = {
     sendDeliveryOtpEmail: async () => undefined,
   } as unknown as EmailService;
   const config = new ConfigService({
     DELIVERY_OTP_SECRET: process.env.DELIVERY_OTP_SECRET,
   });
-  const delivery = new DeliveryService(client, inventory, email, config);
+  const delivery = new DeliveryService(
+    client,
+    inventory,
+    email,
+    config,
+    notifications,
+  );
 
   it('keeps a single primary address when a new primary is created', async () => {
     const created = await delivery.createAddress(

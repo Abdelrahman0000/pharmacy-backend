@@ -17,6 +17,7 @@ import {
 } from '../generated/prisma/client.js';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
 
 @Injectable()
@@ -25,7 +26,10 @@ export class CheckoutService {
   private readonly minShelfLifeDays = 30;
   private readonly lastOrderBeforeCloseMin = 30;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationsService: NotificationsService,
+  ) {}
 
   /**
    * Postgres serialization failures arrive as P2034, and Prisma 7 with the pg
@@ -668,6 +672,14 @@ export class CheckoutService {
                 toValue: OrderStatus.PENDING,
                 reason: 'Order created successfully through checkout',
               },
+            });
+
+            await this.notificationsService.notifyOrderCreated(tx, {
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              customerId: userId,
+              branchId: branch.id,
+              branchName: branch.name,
             });
 
             // Clear cart only after successful reservation.
