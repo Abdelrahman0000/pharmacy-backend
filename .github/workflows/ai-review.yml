@@ -1,0 +1,120 @@
+name: AI Pull Request Review
+
+# Advisory reviewer. It never replaces CI and never executes PR-controlled code.
+#
+# Threat model: on `pull_request` events GitHub runs the workflow definition
+# taken from the PR head, so everything a PR can influence is untrusted.
+# This job therefore:
+#   * never checks out the PR tree, so no PR file is ever on disk;
+#   * downloads the reviewer script from the base commit (trusted) and verifies
+#     its git blob SHA before use;
+#   * skips entirely when the base commit has no reviewer, or when the PR
+#     modifies this workflow file, so a modified workflow never receives the
+#     OpenRouter key or the GitHub token;
+#   * never falls back to the PR version of the script.
+#
+# `pull_request_target` is deliberately NOT used: it would run base-branch YAML
+# with secrets while exposing PR-controlled checkout refs.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# Least privilege: read the repository, write the review comment.
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  REVIEWER_SCRIPT: .github/scripts/ai_review.py
+  REVIEWER_WORKFLOW: .github/workflows/ai-review.yml
+
+jobs:
+  ai-review:
+    name: Advisory review
+    # Same-repository PRs only. Fork PRs never receive secrets anyway.
+    if: ${{ github.event.pull_request.head.repo.fork == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Runs before any secret is exposed. Fails closed: anything unexpected
+      # leaves use=false and the secret-bearing step never executes.
+      - name: Resolve trusted reviewer revision
+        id: trust
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          contents="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents"
+          blob_sha() {
+            curl -sS --retry 3 --retry-delay 2 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$contents/$1?ref=$2" \
+              | jq -r 'if type == "object" then (.sha // "") else "" end'
+          }
+
+          base_script="$(blob_sha "$REVIEWER_SCRIPT" "$BASE_SHA")"
+          if [ -z "$base_script" ]; then
+            echo "use=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No reviewer script exists at the base commit ($BASE_SHA). Skipping AI review; PR code is never executed with secrets."
+            exit 0
+          fi
+
+          base_workflow="$(blob_sha "$REVIEWER_WORKFLOW" "$BASE_SHA")"
+          if [ -z "$base_workflow" ]; then
+            echo "use=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No reviewer workflow exists at the base commit ($BASE_SHA). Skipping AI review."
+            exit 0
+          fi
+
+          head_workflow="$(blob_sha "$REVIEWER_WORKFLOW" "$HEAD_SHA")"
+          if [ "$head_workflow" != "$base_workflow" ]; then
+            echo "use=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::This pull request modifies the reviewer workflow. Skipping AI review so PR-controlled YAML can never receive secrets."
+            exit 0
+          fi
+
+          echo "use=true" >> "$GITHUB_OUTPUT"
+          echo "base_script=$base_script" >> "$GITHUB_OUTPUT"
+          echo "Trusted revision $BASE_SHA; reviewer script blob $base_script."
+
+      - name: Download trusted reviewer script
+        if: steps.trust.outputs.use == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_BLOB: ${{ steps.trust.outputs.base_script }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ai_review.py"
+          curl -sSf --retry 3 --retry-delay 2 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/$REVIEWER_SCRIPT?ref=$BASE_SHA" \
+            | jq -r '.content' | base64 -d > "$out"
+
+          actual="$(python3 -c 'import hashlib,sys; d=open(sys.argv[1],"rb").read(); print(hashlib.sha1(b"blob %d\0" % len(d) + d).hexdigest())' "$out")"
+          if [ "$actual" != "$EXPECTED_BLOB" ]; then
+            echo "::error::Downloaded reviewer script does not match the trusted blob (expected $EXPECTED_BLOB, got $actual)."
+            exit 1
+          fi
+          echo "Reviewer script verified against trusted blob $actual."
+
+      # Only trusted, base-revision code runs with these secrets.
+      - name: Review pull request with a free model
+        if: steps.trust.outputs.use == 'true'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # Optional comma-separated overrides. Non-zero-cost ids are rejected.
+          AI_REVIEW_MODELS: ${{ vars.AI_REVIEW_MODELS }}
+          AI_REVIEW_MAX_DIFF_CHARS: ${{ vars.AI_REVIEW_MAX_DIFF_CHARS }}
+        run: python3 "$RUNNER_TEMP/ai_review.py"

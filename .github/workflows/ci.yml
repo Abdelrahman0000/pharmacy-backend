@@ -1,0 +1,336 @@
+name: CI
+
+# Runs on every PR targeting main and on every push to main.
+# These workflows must live on main to act as the baseline gate for future PRs.
+on:
+  pull_request:
+    branches: [main]
+    # `labeled` lets a maintainer opt into the E2E job with the run-e2e label
+    # without pushing a commit.
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+
+# Least privilege: CI only needs to read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --config prisma7.config.ts
+
+      - name: Lint (oxlint type-aware)
+        run: npm run lint
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --config prisma7.config.ts
+
+      - name: Validate Prisma schema
+        run: npx prisma validate --config prisma7.config.ts
+
+      - name: Build
+        run: npm run build
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --config prisma7.config.ts
+
+      - name: Unit tests
+        run: npm test
+
+  # Integration suite: 262 database-backed tests against a throwaway Postgres
+  # service container. This job never touches a shared database — the container
+  # is created per run, lives only for the job, and is destroyed with it.
+  #
+  # It needs no repository secrets. test/integration/support/setup.ts supplies
+  # inert defaults for JWT_SECRET, RESEND_API_KEY, DELIVERY_OTP_SECRET and
+  # FRONTEND_URL, and no integration test performs a network call (the only
+  # HTTP registration cases are validation failures, and the specs that send
+  # mail stub EmailService).
+  #
+  # `needs: [build]` keeps the ordering deterministic and avoids spending
+  # database time on a tree that does not compile. Within the job the suite is
+  # sequential (fileParallelism: false in vitest.config.integration.ts) because
+  # every spec truncates the same schema; the job also owns its own runner and
+  # service container, so it cannot contend with the other jobs.
+  integration:
+    name: Integration tests (isolated Postgres)
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pharmacy_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pharmacy_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
+    steps:
+      # Same target validation as the E2E job: refuse anything that is not the
+      # local, disposable pharmacy_test_db before a single connection is made.
+      # This duplicates — it does not replace — the guard in
+      # test/integration/support/setup.ts, which fails the run independently.
+      - name: Validate the test database target
+        run: |
+          set -euo pipefail
+
+          target="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); print(p.hostname or "", p.path.lstrip("/"))' "$TEST_DATABASE_URL")"
+          host="${target%% *}"
+          db="${target##* }"
+          case "$host" in
+            127.0.0.1|localhost|::1) ;;
+            *)
+              echo "::error::Refusing non-local database host '$host'. Integration tests may only use the ephemeral service container."
+              exit 1
+              ;;
+          esac
+          if [ "$db" != "pharmacy_test_db" ]; then
+            echo "::error::Refusing database '$db'. Integration tests may only use pharmacy_test_db."
+            exit 1
+          fi
+          echo "Integration target OK: host=$host database=$db"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --config prisma7.config.ts
+
+      - name: Verify migrations are present
+        run: |
+          set -euo pipefail
+          if [ ! -f prisma/migrations/migration_lock.toml ]; then
+            echo "::error::prisma/migrations/migration_lock.toml is missing; the integration suite cannot build a schema."
+            exit 1
+          fi
+          count="$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l)"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No migration directories found; the integration suite cannot build a schema."
+            exit 1
+          fi
+          echo "Found $count migrations."
+
+      - name: Apply migrations to the ephemeral test database
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate deploy --config prisma7.config.ts
+
+      - name: Verify the test schema is up to date
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate status --config prisma7.config.ts
+
+      - name: Integration tests
+        run: npm run test:integration
+
+  # E2E runs against the ephemeral Postgres service container below and nothing
+  # else. It stays off unless a maintainer opts in with the repository variable
+  # ENABLE_E2E=true, or labels a pull request "run-e2e".
+  #
+  # TEST_DATABASE_URL is *defined* here for that throwaway container. It is not
+  # a secret, is not read from any external system, and is never treated as an
+  # externally verified value. The preflight below proves the target is local
+  # and named pharmacy_test_db before anything connects to it.
+  e2e:
+    name: E2E (isolated Postgres)
+    if: ${{ vars.ENABLE_E2E == 'true' || contains(github.event.pull_request.labels.*.name, 'run-e2e') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pharmacy_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pharmacy_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
+      # Required to boot the app: AuthModule and JwtStrategy call getOrThrow.
+      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      JWT_EXPIRES_IN: 1h
+      # Read lazily by email/OTP code paths, so only needed by tests that
+      # exercise them. Absence is reported, not treated as a configuration
+      # error for the current suite.
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+      DELIVERY_OTP_SECRET: ${{ secrets.DELIVERY_OTP_SECRET }}
+    steps:
+      # Cheap validation first: no checkout, no install.
+      - name: Validate E2E prerequisites
+        run: |
+          set -euo pipefail
+
+          # Required to boot: JwtModule/JwtStrategy call getOrThrow, and the
+          # EmailService and PasswordService constructors throw when
+          # RESEND_API_KEY is missing (src/email/email.service.ts:10-13,
+          # src/password/Password.service.ts:10-13).
+          missing=0
+          for name in JWT_SECRET JWT_EXPIRES_IN RESEND_API_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::E2E requires $name. The application cannot boot without it."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Refusing to run E2E with incomplete configuration."
+            exit 1
+          fi
+
+          target="$(python3 -c 'import sys,urllib.parse as u; p=u.urlparse(sys.argv[1]); print(p.hostname or "", p.path.lstrip("/"))' "$TEST_DATABASE_URL")"
+          host="${target%% *}"
+          db="${target##* }"
+          case "$host" in
+            127.0.0.1|localhost|::1) ;;
+            *)
+              echo "::error::Refusing non-local database host '$host'. E2E may only use the ephemeral service container."
+              exit 1
+              ;;
+          esac
+          if [ "$db" != "pharmacy_test_db" ]; then
+            echo "::error::Refusing database '$db'. E2E may only use pharmacy_test_db."
+            exit 1
+          fi
+
+          # Read lazily inside the methods that need them, so only tests that
+          # exercise email links or delivery OTP require these.
+          for name in FRONTEND_URL DELIVERY_OTP_SECRET; do
+            if [ -n "${!name:-}" ]; then
+              echo "$name: provided"
+            else
+              echo "$name: not provided (only needed by email/OTP tests)"
+            fi
+          done
+          echo "E2E prerequisites OK: host=$host database=$db"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --config prisma7.config.ts
+
+      # The suite needs a schema. prisma/migrations is the source of truth and
+      # `migrate deploy` is the non-interactive command for CI.
+      - name: Verify migrations are present
+        run: |
+          set -euo pipefail
+          if [ ! -f prisma/migrations/migration_lock.toml ]; then
+            echo "::error::prisma/migrations/migration_lock.toml is missing; E2E cannot build a schema."
+            exit 1
+          fi
+          count="$(find prisma/migrations -mindepth 1 -maxdepth 1 -type d | wc -l)"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No migration directories found; E2E cannot build a schema."
+            exit 1
+          fi
+          echo "Found $count migrations."
+
+      - name: Apply migrations to the ephemeral test database
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate deploy --config prisma7.config.ts
+
+      - name: Verify the test schema is up to date
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate status --config prisma7.config.ts
+
+      - name: E2E tests
+        run: npm run test:e2e
