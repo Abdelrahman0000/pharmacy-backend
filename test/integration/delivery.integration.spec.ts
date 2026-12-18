@@ -3,7 +3,7 @@ import { ConflictException, ForbiddenException, UnauthorizedException } from '@n
 import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'node:crypto';
 
-import { DeliveryService, OTP_TTL_SECONDS } from '../../src/delivery/delivery.service.js';
+import { DeliveryService } from '../../src/delivery/delivery.service.js';
 import { InventoryService } from '../../src/inventory/inventory.service.js';
 import { CartService } from '../../src/cart/cart.service.js';
 import { CheckoutService } from '../../src/checkout/checkout.service.js';
@@ -229,8 +229,7 @@ describe('Delivery trip lifecycle and OTP', () => {
     expect(stored.tripId).toBe(trip.id);
     expect(stored.otpHash).toMatch(/^[a-f0-9]{64}$/);
     expect(stored.otpAttempts).toBe(0);
-    expect(stored.otpExpiresAt).not.toBeNull();
-    expect(stored.otpExpiresAt!.getTime()).toBeGreaterThan(FIXED_NOW.getTime());
+    expect(stored.otpExpiresAt).toBeNull();
 
     const storedOrder = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
     expect(storedOrder.status).toBe('OUT_FOR_DELIVERY');
@@ -372,7 +371,7 @@ describe('Delivery trip lifecycle and OTP', () => {
   });
 });
 
-describe('Delivery OTP expiry', () => {
+describe('Delivery OTP lifecycle', () => {
   function lastOtpEmail() {
     const calls = (emailStub.sendDeliveryOtpEmail as unknown as { mock: { calls: unknown[][] } })
       .mock.calls;
@@ -383,18 +382,7 @@ describe('Delivery OTP expiry', () => {
     vi.setSystemTime(new Date(FIXED_NOW.getTime() + seconds * 1000));
   }
 
-  it('sets an OTP expiry when the trip starts', async () => {
-    const { order } = await runningTrip();
-
-    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
-
-    expect(stored.otpExpiresAt).not.toBeNull();
-    expect(stored.otpExpiresAt!.getTime() - stored.otpSentAt!.getTime()).toBe(
-      OTP_TTL_SECONDS * 1000,
-    );
-  });
-
-  it('confirms a delivery with a valid OTP before the expiry', async () => {
+  it('confirms a delivery with a valid OTP', async () => {
     const { order, otp } = await runningTrip(2);
     advanceSeconds(60);
 
@@ -408,48 +396,34 @@ describe('Delivery OTP expiry', () => {
     expect(sale.userId).toBe(fixture.customerId);
   });
 
-  it('rejects an expired OTP without consuming stock', async () => {
+  it('keeps the OTP valid after a long period until it is used', async () => {
     const { order, otp } = await runningTrip(2);
-    const before = await prisma.inventory.findFirstOrThrow({
-      where: { branchId: fixture.branchId, batchId: fixture.batchId },
-    });
-    advanceSeconds(60 * 60 * 24);
+    const issued = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    advanceSeconds(60 * 60 * 24 * 30);
+
+    const beforeConfirm = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+
+    expect(beforeConfirm.otpHash).toBe(issued.otpHash);
+    expect(beforeConfirm.otpExpiresAt).toBeNull();
+    expect(beforeConfirm.status).toBe('PICKED_UP');
+    expect(beforeConfirm.otpAttempts).toBe(0);
+
+    const confirmed = await delivery.confirmDelivery(fixture.driverId, order.id, { otp });
+
+    expect(confirmed.message).toBe('Delivery confirmed successfully');
+    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    expect(stored.status).toBe('DELIVERED');
+    expect(stored.otpVerifiedAt).not.toBeNull();
+  });
+
+  it('rejects a second confirmation after the OTP was used', async () => {
+    const { order, otp } = await runningTrip(2);
+    await delivery.confirmDelivery(fixture.driverId, order.id, { otp });
 
     await expect(
       delivery.confirmDelivery(fixture.driverId, order.id, { otp }),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
-
-    const after = await prisma.inventory.findFirstOrThrow({
-      where: { branchId: fixture.branchId, batchId: fixture.batchId },
-    });
-    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
-
-    expect(after.quantity).toBe(before.quantity);
-    expect(stored.status).toBe('PICKED_UP');
-    expect(stored.otpVerifiedAt).toBeNull();
-    expect(await prisma.sales.count()).toBe(0);
-  });
-
-  it('sets a new expiry when the OTP is resent', async () => {
-    const { order } = await runningTrip();
-    const initial = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
-    await prisma.delivery.update({
-      where: { id: initial.id },
-      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
-    });
-
-    await delivery.resendDeliveryOtp(fixture.driverId, order.id);
-
-    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
-
-    expect(stored.otpHash).not.toBe(initial.otpHash);
-    expect(stored.otpExpiresAt).not.toBeNull();
-    expect(stored.otpExpiresAt!.getTime() - stored.otpSentAt!.getTime()).toBe(
-      OTP_TTL_SECONDS * 1000,
-    );
-    expect(stored.otpExpiresAt!.getTime()).toBeGreaterThanOrEqual(
-      initial.otpExpiresAt!.getTime(),
-    );
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(await prisma.sales.count()).toBe(1);
   });
 
   it('rejects the previous OTP after a resend', async () => {
@@ -475,6 +449,41 @@ describe('Delivery OTP expiry', () => {
     expect(stored.status).toBe('DELIVERED');
   });
 
+  it('issues a new OTP on resend without applying an expiry', async () => {
+    const { order } = await runningTrip();
+    const initial = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    await prisma.delivery.update({
+      where: { id: initial.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    await delivery.resendDeliveryOtp(fixture.driverId, order.id);
+
+    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+
+    expect(stored.otpHash).not.toBe(initial.otpHash);
+    expect(stored.otpExpiresAt).toBeNull();
+    expect(stored.otpAttempts).toBe(0);
+  });
+
+  it('keeps the resent OTP valid after a long period', async () => {
+    const { order } = await runningTrip();
+    await prisma.delivery.updateMany({
+      where: { orderId: order.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    await delivery.resendDeliveryOtp(fixture.driverId, order.id);
+    const resentOtp = lastOtpEmail();
+    advanceSeconds(60 * 60 * 24 * 30);
+
+    const confirmed = await delivery.confirmDelivery(fixture.driverId, order.id, {
+      otp: resentOtp,
+    });
+
+    expect(confirmed.message).toBe('Delivery confirmed successfully');
+  });
+
   it('does not let a resend unlock a locked OTP', async () => {
     const { order } = await runningTrip();
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -491,6 +500,33 @@ describe('Delivery OTP expiry', () => {
       delivery.resendDeliveryOtp(fixture.driverId, order.id),
     ).rejects.toThrow('OTP is unavailable');
     expect(await prisma.sales.count()).toBe(0);
+  });
+
+  it('does not accept an OTP once the trip is no longer in progress', async () => {
+    const { order, trip, otp } = await runningTrip();
+    await prisma.deliveryTrip.update({
+      where: { id: trip.id },
+      data: { status: 'COMPLETED' },
+    });
+
+    await expect(
+      delivery.confirmDelivery(fixture.driverId, order.id, { otp }),
+    ).rejects.toThrow('Trip is not in progress');
+    expect(await prisma.sales.count()).toBe(0);
+  });
+
+  it('does not return the plaintext OTP from a resend', async () => {
+    const { order } = await runningTrip();
+    await prisma.delivery.updateMany({
+      where: { orderId: order.id },
+      data: { otpSentAt: new Date(FIXED_NOW.getTime() - 120_000) },
+    });
+
+    const result = await delivery.resendDeliveryOtp(fixture.driverId, order.id);
+    const resentOtp = lastOtpEmail();
+
+    expect(result).not.toHaveProperty('otp');
+    expect(JSON.stringify(result)).not.toContain(resentOtp);
   });
 });
 

@@ -50,8 +50,6 @@ export const MAX_STOPS_PER_TRIP = 10;
 /** Minimum gap between two OTP e-mails for the same delivery. */
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
 
-export const OTP_TTL_SECONDS = 15 * 60;
-
 export type OtpEmailItem = {
   email: string;
   otp: string;
@@ -1279,9 +1277,7 @@ export class DeliveryService {
                   pickedUpAt: now,
                   otpHash,
                   otpSentAt: now,
-                  otpExpiresAt: new Date(
-                    now.getTime() + OTP_TTL_SECONDS * 1000,
-                  ),
+                  otpExpiresAt: null,
                   otpAttempts: 0,
                   otpVerifiedAt: null,
                 },
@@ -1569,16 +1565,13 @@ export class DeliveryService {
             const otpHash = createHmac('sha256', otpSecret)
               .update(`${orderId}:${otp}`)
               .digest('hex');
-            const resentAt = new Date();
 
             await tx.delivery.update({
               where: { id: delivery.id },
               data: {
                 otpHash,
-                otpSentAt: resentAt,
-                otpExpiresAt: new Date(
-                  resentAt.getTime() + OTP_TTL_SECONDS * 1000,
-                ),
+                otpSentAt: new Date(),
+                otpExpiresAt: null,
               },
             });
 
