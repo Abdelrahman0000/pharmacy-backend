@@ -5,11 +5,10 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    # `labeled` lets a maintainer opt into the E2E job with the run-e2e label
-    # without pushing a commit.
+    # `labeled` lets a maintainer re-trigger the suite with the run-e2e label
+    # without pushing a commit. The E2E job runs regardless of labels.
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: [main]
 
 # Least privilege: CI only needs to read the repository.
 permissions:
@@ -204,17 +203,20 @@ jobs:
       - name: Integration tests
         run: npm run test:integration
 
-  # E2E runs against the ephemeral Postgres service container below and nothing
-  # else. It stays off unless a maintainer opts in with the repository variable
-  # ENABLE_E2E=true, or labels a pull request "run-e2e".
+  # E2E is a required gate: it runs on every push and every pull request
+  # against the ephemeral Postgres service container below and nothing else.
   #
   # TEST_DATABASE_URL is *defined* here for that throwaway container. It is not
   # a secret, is not read from any external system, and is never treated as an
   # externally verified value. The preflight below proves the target is local
   # and named pharmacy_test_db before anything connects to it.
+  #
+  # The suite needs no repository secrets. test/e2e/support/app.ts replaces the
+  # email transport with an in-memory recorder, and every credential below is an
+  # inert literal that only has to be non-empty for the app to boot.
   e2e:
     name: E2E (isolated Postgres)
-    if: ${{ vars.ENABLE_E2E == 'true' || contains(github.event.pull_request.labels.*.name, 'run-e2e') }}
+    needs: [build]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -233,27 +235,21 @@ jobs:
           --health-retries 20
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
-      # Required to boot the app: AuthModule and JwtStrategy call getOrThrow.
-      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      # Inert literals: non-empty only because the app calls getOrThrow at
+      # boot. No test sends real mail or calls an external service.
+      JWT_SECRET: e2e-ci-jwt-secret
       JWT_EXPIRES_IN: 1h
-      # Read lazily by email/OTP code paths, so only needed by tests that
-      # exercise them. Absence is reported, not treated as a configuration
-      # error for the current suite.
-      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-      FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
-      DELIVERY_OTP_SECRET: ${{ secrets.DELIVERY_OTP_SECRET }}
+      RESEND_API_KEY: re_test_local_only
+      FRONTEND_URL: http://localhost:3001
+      DELIVERY_OTP_SECRET: e2e-ci-delivery-otp-secret
     steps:
       # Cheap validation first: no checkout, no install.
       - name: Validate E2E prerequisites
         run: |
           set -euo pipefail
 
-          # Required to boot: JwtModule/JwtStrategy call getOrThrow, and the
-          # EmailService and PasswordService constructors throw when
-          # RESEND_API_KEY is missing (src/email/email.service.ts:10-13,
-          # src/password/Password.service.ts:10-13).
           missing=0
-          for name in JWT_SECRET JWT_EXPIRES_IN RESEND_API_KEY; do
+          for name in JWT_SECRET JWT_EXPIRES_IN RESEND_API_KEY DELIVERY_OTP_SECRET FRONTEND_URL; do
             if [ -z "${!name:-}" ]; then
               echo "::error::E2E requires $name. The application cannot boot without it."
               missing=1
@@ -278,16 +274,6 @@ jobs:
             echo "::error::Refusing database '$db'. E2E may only use pharmacy_test_db."
             exit 1
           fi
-
-          # Read lazily inside the methods that need them, so only tests that
-          # exercise email links or delivery OTP require these.
-          for name in FRONTEND_URL DELIVERY_OTP_SECRET; do
-            if [ -n "${!name:-}" ]; then
-              echo "$name: provided"
-            else
-              echo "$name: not provided (only needed by email/OTP tests)"
-            fi
-          done
           echo "E2E prerequisites OK: host=$host database=$db"
 
       - name: Checkout

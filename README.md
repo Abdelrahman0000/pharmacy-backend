@@ -106,9 +106,64 @@ src/
 | `npm run lint` | Lint with oxlint |
 | `npm run format` | Format with Prettier |
 | `npm test` | Unit tests |
-| `npm run test:e2e` | End-to-end tests |
+| `npm run test:integration` | Database-backed integration tests |
+| `npm run test:e2e` | End-to-end HTTP tests (isolated Postgres) |
 
-Tests are still being added.
+## Testing
+
+Three layers run in CI on every push and every pull request:
+
+| Layer | Config | Database |
+| --- | --- | --- |
+| Unit | `vitest.config.ts` | none |
+| Integration | `vitest.config.integration.ts` | `pharmacy_test_db` |
+| E2E | `vitest.config.e2e.ts` | `pharmacy_test_db` |
+
+### Running the E2E suite locally
+
+The suite boots the real `AppModule` over supertest and talks to a real
+Postgres. It refuses to start unless the target is local and named
+`pharmacy_test_db` (see `test/integration/support/database-target.ts`).
+
+```bash
+# 1. Start a throwaway Postgres
+docker run --rm -d --name pharmacy-test-db \
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=pharmacy_test_db -p 5432:5432 postgres:16-alpine
+
+# 2. Point the suite at it
+cat > .env.test <<'EOF'
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
+JWT_SECRET=e2e-local-jwt-secret
+EOF
+
+# 3. Run
+npm run test:e2e
+```
+
+`test/global-setup.ts` applies `prisma migrate deploy` to that database before
+the first spec runs. `test/setup-e2e.ts` asserts the target and fills inert
+defaults for `DELIVERY_OTP_SECRET` and `FRONTEND_URL`. Every spec truncates all
+tables in `beforeEach`, so specs are order-independent; `fileParallelism` stays
+off because they share one schema.
+
+### What the E2E suite covers
+
+| Spec | Focus |
+| --- | --- |
+| `smoke` | Root route, 401 on protected routes, body validation |
+| `auth` | Register, verify, login, password reset, token reuse |
+| `authorization` | Role and permission matrix, branch scoping, ownership |
+| `cart-checkout` | Cart lifecycle, checkout, reservation, totals |
+| `orders` | Staff order state machine and branch restrictions |
+| `delivery` | Zones, addresses, trips, driver assignment, OTP, cash, returns |
+| `inventory` | Batches, FEFO allocation, stock requests, transfers, ledger |
+| `purchases-catalogue` | Suppliers, purchases, products, branches, branch products |
+| `db-safety` | Idempotency, concurrency, rollback, schema invariants |
+
+`test/e2e/support/app.ts` replaces the email transport with an in-memory
+recorder, so verification links and delivery OTPs are read from memory instead of
+being sent. No test performs a network call.
 
 ## Roadmap
 
