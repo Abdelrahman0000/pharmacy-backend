@@ -82,13 +82,13 @@ export function assertLocalTestDatabase(
   // connects to once a query string is present. Nothing here needs one.
   if (url.search !== '') {
     throw new Error(
-      `The integration database connection string must not carry query parameters, received "${url.search}"`,
+      'The integration database connection string must not carry query parameters',
     );
   }
 
   if (url.hash !== '') {
     throw new Error(
-      `The integration database connection string must not carry a URL fragment, received "${url.hash}"`,
+      'The integration database connection string must not carry a URL fragment',
     );
   }
 

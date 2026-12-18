@@ -166,6 +166,14 @@ describe('assertLocalTestDatabase', () => {
     ).toThrow(/must not carry query parameters/);
   });
 
+  it('accepts a local URL that omits the port', () => {
+    // The port is not part of the validated target, so pg may resolve it from
+    // PGPORT. See pg-env-precedence.spec.ts for the measured behaviour.
+    expect(
+      assertLocalTestDatabase('postgresql://127.0.0.1/pharmacy_test_db'),
+    ).toEqual({ host: '127.0.0.1', database: 'pharmacy_test_db' });
+  });
+
   it('rejects a URL fragment', () => {
     expect(() =>
       assertLocalTestDatabase(
@@ -267,5 +275,73 @@ describe('describeDatabaseTarget', () => {
   it('handles unset and unparseable input', () => {
     expect(describeDatabaseTarget(undefined)).toBe('<unset>');
     expect(describeDatabaseTarget('not a url')).toBe('<unparseable>');
+  });
+});
+
+describe('error messages never leak secrets', () => {
+  const secrets = ['supersecret', 'sslsecret', 'tok_abc123', 'hunter2'];
+
+  const messageFor = (url: string): string => {
+    try {
+      assertLocalTestDatabase(url);
+    } catch (error) {
+      return (error as Error).message;
+    }
+
+    throw new Error(`expected ${url} to be refused`);
+  };
+
+  it('never echoes query parameter values', () => {
+    const urls = [
+      'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?password=supersecret',
+      'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?sslpassword=sslsecret',
+      'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?access_token=tok_abc123',
+      'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db?host=db.example.com&password=hunter2',
+    ];
+
+    for (const url of urls) {
+      const message = messageFor(url);
+
+      expect(message).toMatch(/must not carry query parameters/);
+
+      for (const secret of secrets) {
+        expect(message).not.toContain(secret);
+      }
+    }
+  });
+
+  it('never echoes fragment values', () => {
+    const message = messageFor(
+      'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db#password=supersecret',
+    );
+
+    expect(message).toMatch(/must not carry a URL fragment/);
+    expect(message).not.toContain('supersecret');
+  });
+
+  it('never echoes userinfo from a non-local host', () => {
+    const message = messageFor(
+      'postgresql://postgres:supersecret@db.example.com:5432/pharmacy_test_db',
+    );
+
+    expect(message).toMatch(/non-local database host/);
+    expect(message).not.toContain('supersecret');
+  });
+
+  it('never echoes userinfo from an unparseable string', () => {
+    const message = messageFor('postgresql://postgres:supersecret@');
+
+    expect(message).toMatch(/not a valid URL/);
+    expect(message).not.toContain('supersecret');
+  });
+
+  it('never puts secrets into the target description', () => {
+    const description = describeDatabaseTarget(
+      'postgresql://postgres:supersecret@127.0.0.1:5432/pharmacy_test_db?sslpassword=sslsecret',
+    );
+
+    expect(description).toBe('127.0.0.1:5432/pharmacy_test_db');
+    expect(description).not.toContain('supersecret');
+    expect(description).not.toContain('sslsecret');
   });
 });
