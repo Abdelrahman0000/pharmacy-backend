@@ -1,5 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../../src/generated/prisma/client.js';
+import { assertLocalTestDatabase } from './database-target.js';
 
 export function createClient(): PrismaClient {
   const adapter = new PrismaPg({
@@ -10,6 +11,8 @@ export function createClient(): PrismaClient {
 }
 
 export async function truncateAll(client: PrismaClient): Promise<void> {
+  assertLocalTestDatabase(process.env.DATABASE_URL);
+
   const tables = await client.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables
     WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'

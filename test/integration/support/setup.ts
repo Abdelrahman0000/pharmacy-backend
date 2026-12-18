@@ -1,18 +1,10 @@
+import { assertLocalTestDatabase } from './database-target.js';
+
 const fallbackUrl = 'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db';
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? fallbackUrl;
 
-let databaseName: string;
-
-try {
-  databaseName = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
-} catch {
-  throw new Error('TEST_DATABASE_URL is not a valid connection string');
-}
-
-if (databaseName !== 'pharmacy_test_db') {
-  throw new Error(`Integration tests may only run against pharmacy_test_db, received "${databaseName}"`);
-}
+assertLocalTestDatabase(databaseUrl);
 
 process.env.DATABASE_URL = databaseUrl;
 process.env.TEST_DATABASE_URL = databaseUrl;

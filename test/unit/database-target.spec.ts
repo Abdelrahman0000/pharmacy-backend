@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+
+import { assertLocalTestDatabase } from '../integration/support/database-target.js';
+
+describe('assertLocalTestDatabase', () => {
+  it('accepts a valid local PostgreSQL connection string', () => {
+    expect(
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db',
+      ),
+    ).toEqual({ host: '127.0.0.1', database: 'pharmacy_test_db' });
+  });
+
+  it('accepts localhost', () => {
+    expect(
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@localhost:5432/pharmacy_test_db',
+      ),
+    ).toEqual({ host: 'localhost', database: 'pharmacy_test_db' });
+  });
+
+  it('accepts 127.0.0.1', () => {
+    expect(
+      assertLocalTestDatabase('postgresql://127.0.0.1/pharmacy_test_db'),
+    ).toEqual({ host: '127.0.0.1', database: 'pharmacy_test_db' });
+  });
+
+  it('accepts ::1', () => {
+    expect(
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@[::1]:5432/pharmacy_test_db',
+      ),
+    ).toEqual({ host: '::1', database: 'pharmacy_test_db' });
+  });
+
+  it('rejects a remote hostname', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@db.example.com:5432/pharmacy_test_db',
+      ),
+    ).toThrow(/non-local database host "db\.example\.com"/);
+  });
+
+  it('rejects a public IP address', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@203.0.113.10:5432/pharmacy_test_db',
+      ),
+    ).toThrow(/non-local database host "203\.0\.113\.10"/);
+  });
+
+  it('rejects a hostname that only contains localhost', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@localhost.evil.com:5432/pharmacy_test_db',
+      ),
+    ).toThrow(/non-local database host "localhost\.evil\.com"/);
+
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://postgres:postgres@evil-localhost:5432/pharmacy_test_db',
+      ),
+    ).toThrow(/non-local database host "evil-localhost"/);
+  });
+
+  it('rejects a local host with the wrong database name', () => {
+    expect(() =>
+      assertLocalTestDatabase('postgresql://localhost:5432/pharmacy_db'),
+    ).toThrow(/may only run against pharmacy_test_db, received "pharmacy_db"/);
+  });
+
+  it('rejects an invalid connection string', () => {
+    expect(() => assertLocalTestDatabase('not a connection string')).toThrow(
+      /not a valid connection string/,
+    );
+  });
+
+  it('rejects a missing connection string', () => {
+    expect(() => assertLocalTestDatabase(undefined)).toThrow(
+      /TEST_DATABASE_URL is not set/,
+    );
+
+    expect(() => assertLocalTestDatabase('')).toThrow(
+      /TEST_DATABASE_URL is not set/,
+    );
+  });
+
+  it('rejects a non-PostgreSQL protocol', () => {
+    expect(() =>
+      assertLocalTestDatabase('mysql://localhost/pharmacy_test_db'),
+    ).toThrow(/must be a PostgreSQL connection string/);
+  });
+
+  it('rejects a connection string with no database name', () => {
+    expect(() =>
+      assertLocalTestDatabase('postgresql://localhost:5432/'),
+    ).toThrow(/may only run against pharmacy_test_db, received ""/);
+
+    expect(() =>
+      assertLocalTestDatabase('postgresql://localhost:5432'),
+    ).toThrow(/may only run against pharmacy_test_db, received ""/);
+  });
+
+  it('rejects credentials that disguise a remote host', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://127.0.0.1@db.example.com:5432/pharmacy_test_db',
+      ),
+    ).toThrow(/non-local database host "db\.example\.com"/);
+  });
+
+  it('rejects a database name with extra path segments', () => {
+    expect(() =>
+      assertLocalTestDatabase(
+        'postgresql://localhost:5432/pharmacy_test_db/extra',
+      ),
+    ).toThrow(/received "pharmacy_test_db\/extra"/);
+  });
+
+  it('accepts an upper case localhost', () => {
+    expect(
+      assertLocalTestDatabase('postgresql://LOCALHOST:5432/pharmacy_test_db'),
+    ).toEqual({ host: 'localhost', database: 'pharmacy_test_db' });
+  });
+});
