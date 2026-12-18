@@ -298,7 +298,7 @@ describe('E2E purchases: approval', () => {
       .post(`/purchases/${created.body.id}/approve`)
       .set(bearer(staff.token));
 
-    expect([200, 201]).toContain(approved.status);
+    expect(approved.status).toBe(201);
 
     const purchase = await prisma.purchase.findUniqueOrThrow({
       where: { id: created.body.id },
@@ -341,7 +341,7 @@ describe('E2E purchases: approval', () => {
       .post(`/purchases/${created.body.id}/approve`)
       .set(bearer(staff.token))
       .expect((response) => {
-        expect([200, 201]).toContain(response.status);
+        expect(response.status).toBe(201);
       });
 
     const again = await http
@@ -404,7 +404,7 @@ describe('E2E purchases: cancellation and listing', () => {
       .delete(`/purchases/${created.body.id}`)
       .set(bearer(staff.token));
 
-    expect([200, 204]).toContain(cancelled.status);
+    expect(cancelled.status).toBe(200);
 
     expect(await prisma.purchase.count()).toBe(0);
     expect(await prisma.purchaseItem.count()).toBe(0);
@@ -434,8 +434,7 @@ describe('E2E purchases: cancellation and listing', () => {
       .post(`/purchases/${created.body.id}/approve`)
       .set(bearer(staff.token));
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(404);
   });
 
   it('lists purchases scoped to the actor branches with filters', async () => {
@@ -880,7 +879,7 @@ describe('E2E catalogue: branch products cross-branch isolation', () => {
     expect(response.status).toBe(403);
   });
 
-  it('refuses to price a product the branch does not stock', async () => {
+  it('prices its own branch product even when another branch stocks the product', async () => {
     const branch = await seedBranch(prisma);
     const staff = await seedStaff(prisma, 'BRANCH_MANAGER', {
       branchId: branch.branchId,
@@ -904,6 +903,14 @@ describe('E2E catalogue: branch products cross-branch isolation', () => {
       .set(bearer(staff.token))
       .send({ sellingPrice: 99 });
 
-    expect([200, 403, 404]).toContain(response.status);
+    expect(response.status).toBe(200);
+
+    const updated = await prisma.branchProduct.findUniqueOrThrow({
+      where: { id: row.id },
+      select: { sellingPrice: true, branchId: true },
+    });
+
+    expect(updated.branchId).toBe(branch.branchId);
+    expect(Number(updated.sellingPrice)).toBe(99);
   });
 });

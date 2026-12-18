@@ -281,7 +281,7 @@ describe('E2E inventory: FEFO allocation', () => {
         recipientPhone: '+201000000000',
       });
 
-    expect(checkout.status).toBeGreaterThanOrEqual(400);
+    expect(checkout.status).toBe(400);
     expect(await prisma.orderItemAllocation.count()).toBe(0);
   });
 });
@@ -431,8 +431,7 @@ describe('E2E inventory: stock requests', () => {
       .set(bearer(staff.token))
       .send({ branchId: branch.branchId, batchId: foreign.batchId, quantity: 1 });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(400);
     expect(await prisma.stockRequest.count()).toBe(0);
   });
 
@@ -451,8 +450,7 @@ describe('E2E inventory: stock requests', () => {
       .post(`/inventory/requests/${created.body.id}/approve`)
       .set(bearer(staff.token));
 
-    expect(approved.status).toBeGreaterThanOrEqual(400);
-    expect(approved.status).toBeLessThan(500);
+    expect(approved.status).toBe(400);
 
     const inventory = await prisma.inventory.findUniqueOrThrow({
       where: { id: stock.inventoryId },
@@ -559,7 +557,7 @@ describe('E2E inventory: transfers', () => {
         quantity: 4,
       });
 
-    expect([200, 201]).toContain(response.status);
+    expect(response.status).toBe(201);
 
     const sourceInventory = await prisma.inventory.findUniqueOrThrow({
       where: { branchId_batchId: { branchId: source.branchId, batchId: stock.batchId } },
@@ -624,8 +622,7 @@ describe('E2E inventory: transfers', () => {
         quantity: 5,
       });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(400);
 
     const sourceInventory = await prisma.inventory.findUniqueOrThrow({
       where: { id: stock.inventoryId },

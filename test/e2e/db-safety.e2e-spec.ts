@@ -64,7 +64,7 @@ describe('E2E safety: checkout idempotency', () => {
       .set('idempotency-key', key)
       .send(payload);
 
-    expect([200, 201]).toContain(second.status);
+    expect(second.status).toBe(201);
     expect(second.body.id).toBe(first.body.id);
     expect(await prisma.order.count()).toBe(1);
 
@@ -151,8 +151,7 @@ describe('E2E safety: checkout idempotency', () => {
         recipientPhone: '+201000000000',
       });
 
-    expect(conflict.status).toBeGreaterThanOrEqual(400);
-    expect(conflict.status).toBeLessThan(500);
+    expect(conflict.status).toBe(409);
     expect(await prisma.order.count()).toBe(1);
   });
 

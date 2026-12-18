@@ -159,7 +159,7 @@ describe('E2E notifications: order placement fan-out', () => {
         recipientPhone: '+201000000000',
       });
 
-    expect(failed.status).toBeGreaterThanOrEqual(400);
+    expect(failed.status).toBe(400);
     expect(await prisma.notification.count()).toBe(0);
   });
 
@@ -411,7 +411,7 @@ describe('E2E notifications: content safety', () => {
       .set(bearer(manager.token))
       .send({ branchId: setup.branchId, driverId: agent.id, orderIds: [order.id] });
 
-    expect([201, 200]).toContain(trip.status);
+    expect(trip.status).toBe(201);
 
     await http
       .patch(`/delivery/trips/${trip.body.id}/start`)

@@ -356,8 +356,7 @@ describe('E2E delivery: trips and driver assignment', () => {
         orderIds: [r.order.id],
       });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(400);
     expect(await prisma.deliveryTrip.count()).toBe(1);
   });
 
@@ -375,7 +374,7 @@ describe('E2E delivery: trips and driver assignment', () => {
       .set(bearer(manager.token))
       .send({ branchId: setup.branchId, driverId: agent.id, orderIds: [order.id] });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.status).toBe(409);
     expect(await prisma.deliveryTrip.count()).toBe(0);
   });
 
@@ -398,8 +397,7 @@ describe('E2E delivery: trips and driver assignment', () => {
         orderIds: [otherOrder.id],
       });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(400);
     expect(await prisma.deliveryTrip.count()).toBe(1);
   });
 
@@ -485,8 +483,7 @@ describe('E2E delivery: OTP confirmation', () => {
       .set(bearer(r.agent.token))
       .send({ otp: '000000' });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(401);
 
     const delivery = await prisma.delivery.findUniqueOrThrow({
       where: { orderId: r.order.id },
@@ -531,7 +528,7 @@ describe('E2E delivery: OTP confirmation', () => {
       .set(bearer(r.agent.token))
       .send({ otp: correct });
 
-    expect(locked.status).toBeGreaterThanOrEqual(400);
+    expect(locked.status).toBe(409);
     expect(await prisma.sales.count()).toBe(0);
     expect(
       await prisma.orderEvent.count({ where: { orderId: r.order.id, type: 'OTP_LOCKED' } }),
@@ -739,7 +736,7 @@ describe('E2E delivery: failed delivery and returns', () => {
       .set(bearer(r.agent.token))
       .send({ reason: 'CUSTOMER_ABSENT', notes: 'No answer' });
 
-    expect([200, 201]).toContain(failed.status);
+    expect(failed.status).toBe(200);
 
     const delivery = await prisma.delivery.findUniqueOrThrow({
       where: { orderId: r.order.id },
@@ -764,21 +761,21 @@ describe('E2E delivery: failed delivery and returns', () => {
       .set(bearer(r.agent.token))
       .send({ reason: 'CUSTOMER_ABSENT' })
       .expect((response) => {
-        expect([200, 201]).toContain(response.status);
+        expect(response.status).toBe(200);
       });
 
     await http
       .patch(`/delivery/trips/${r.tripId}/return`)
       .set(bearer(r.agent.token))
       .expect((response) => {
-        expect([200, 201]).toContain(response.status);
+        expect(response.status).toBe(200);
       });
 
     await http
       .patch(`/delivery/orders/${r.order.id}/receive-return`)
       .set(bearer(r.manager.token))
       .expect((response) => {
-        expect([200, 201]).toContain(response.status);
+        expect(response.status).toBe(200);
       });
 
     const received = await prisma.delivery.findUniqueOrThrow({
@@ -798,7 +795,7 @@ describe('E2E delivery: failed delivery and returns', () => {
       .set(bearer(r.manager.token))
       .send({ items: [{ allocationId: allocation.id, damagedQuantity: 0 }] });
 
-    expect([200, 201]).toContain(inspected.status);
+    expect(inspected.status).toBe(200);
 
     const afterInspect = await prisma.orderItemAllocation.findUniqueOrThrow({
       where: { id: allocation.id },

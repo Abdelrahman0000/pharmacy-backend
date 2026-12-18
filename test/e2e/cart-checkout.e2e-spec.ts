@@ -211,8 +211,7 @@ describe('E2E cart: item lifecycle', () => {
       .set(bearer(setup.customer.token))
       .send({ branchId: setup.branchId, productId: setup.stock.productId, quantity: 4 });
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(400);
     expect(await prisma.cartItem.count()).toBe(0);
   });
 });
@@ -449,8 +448,7 @@ describe('E2E checkout: validation and negative paths', () => {
       .set('idempotency-key', `key-${uniqueSuffix()}`)
       .send(checkoutBody(setup));
 
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
+    expect(response.status).toBe(400);
     expect(await prisma.order.count()).toBe(0);
     expect(await prisma.orderItem.count()).toBe(0);
     expect(await prisma.orderItemAllocation.count()).toBe(0);
