@@ -366,15 +366,9 @@ describe('Delivery OTP exposure over HTTP', () => {
 
     const body = JSON.stringify(response.body);
     expect(body).not.toContain('otpEmails');
-    expect(
-      collectOtpKeys(response.body).filter(
-        (path) => !path.endsWith('.otpHash'),
-      ),
-    ).toEqual([]);
-
-    const hashes = collectValuesForKey(response.body, 'otpHash');
-    expect(hashes).toHaveLength(1);
-    expect(hashes.every((value) => value === null)).toBe(true);
+    expect(body).not.toContain('otpHash');
+    expect(collectOtpKeys(response.body)).toEqual([]);
+    expect(collectValuesForKey(response.body, 'otpHash')).toEqual([]);
 
     const stored = await prisma.delivery.findUniqueOrThrow({
       where: { orderId: order.id },
