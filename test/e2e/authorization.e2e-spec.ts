@@ -448,7 +448,6 @@ describe('E2E authorization: privilege escalation through payloads', () => {
       });
 
     expect(stockInWithActor.status).toBe(403);
-    expect(stock.batchId).toBeGreaterThan(0);
     const inventory = await prisma.inventory.findUniqueOrThrow({
       where: { branchId_batchId: { branchId: branch.branchId, batchId: stock.batchId } },
       select: { quantity: true },

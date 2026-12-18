@@ -12,7 +12,15 @@ export const DEFAULT_PASSWORD = 'Password123!';
 let cachedJwt: JwtService | undefined;
 
 function jwt(): JwtService {
-  cachedJwt ??= new JwtService({ secret: process.env.JWT_SECRET });
+  if (!cachedJwt) {
+    const secret = process.env.JWT_SECRET;
+
+    if (!secret) {
+      throw new Error('JWT_SECRET must be set before signing test tokens');
+    }
+
+    cachedJwt = new JwtService({ secret });
+  }
 
   return cachedJwt;
 }

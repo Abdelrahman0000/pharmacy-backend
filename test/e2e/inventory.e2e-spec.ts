@@ -185,6 +185,84 @@ describe('E2E inventory: batches', () => {
     expect(response.status).toBe(400);
   });
 
+  it('rejects an impossible calendar date with 400', async () => {
+    const branch = await seedBranch(prisma);
+    const staff = await seedStaff(prisma, 'MULTI_BRANCH_MANAGER', {
+      branchId: branch.branchId,
+      permissions: [PERMISSIONS.VIEW_BATCHES, PERMISSIONS.MANAGE_BATCHES],
+    });
+    const stock = await seedStock(prisma, branch.branchId, { quantity: 5 });
+    const before = await prisma.batch.findUniqueOrThrow({
+      where: { id: stock.batchId },
+      select: { expiryDate: true },
+    });
+
+    const response = await http
+      .put(`/batches/${stock.batchId}`)
+      .set(bearer(staff.token))
+      .send({ expiryDate: '2027-02-31' });
+
+    expect(response.status).toBe(400);
+
+    const after = await prisma.batch.findUniqueOrThrow({
+      where: { id: stock.batchId },
+      select: { expiryDate: true },
+    });
+
+    expect(after.expiryDate.getTime()).toBe(before.expiryDate.getTime());
+  });
+
+  it('rejects an ISO timestamp expiry on a new stock-in batch with 400', async () => {
+    const branch = await seedBranch(prisma);
+    const staff = await inventoryStaff(branch.branchId);
+    const stock = await seedStock(prisma, branch.branchId, { quantity: 5 });
+
+    const response = await http
+      .post('/inventory/stock-in')
+      .set(bearer(staff.token))
+      .send({
+        branchId: branch.branchId,
+        productId: stock.productId,
+        batchNumber: `NEW-${uniqueSuffix()}`,
+        expiryDate: '2027-12-17T00:00:00.000Z',
+        quantity: 5,
+      });
+
+    expect(response.status).toBe(400);
+    expect(await prisma.stockRequest.count()).toBe(0);
+  });
+
+  it('rejects an impossible calendar date on a new stock-in batch with 400', async () => {
+    const branch = await seedBranch(prisma);
+    const staff = await inventoryStaff(branch.branchId);
+    const stock = await seedStock(prisma, branch.branchId, { quantity: 5 });
+
+    const response = await http
+      .post('/inventory/stock-in')
+      .set(bearer(staff.token))
+      .send({
+        branchId: branch.branchId,
+        productId: stock.productId,
+        batchNumber: `NEW-${uniqueSuffix()}`,
+        expiryDate: '2027-02-31',
+        quantity: 5,
+      });
+
+    expect(response.status).toBe(400);
+    expect(await prisma.stockRequest.count()).toBe(0);
+  });
+
+  it('rejects an ISO timestamp movement filter with 400', async () => {
+    const branch = await seedBranch(prisma);
+    const staff = await inventoryStaff(branch.branchId);
+
+    const response = await http
+      .get('/inventory/movements?startDate=2027-01-01T00:00:00.000Z')
+      .set(bearer(staff.token));
+
+    expect(response.status).toBe(400);
+  });
+
   it('rejects an unknown batch id', async () => {
     const branch = await seedBranch(prisma);
     const staff = await inventoryStaff(branch.branchId);

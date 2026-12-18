@@ -196,7 +196,6 @@ describe('E2E safety: concurrent checkouts', () => {
 
     expect(inventory.quantity).toBe(1);
     expect(inventory.reservedQuantity).toBe(1);
-    expect(inventory.reservedQuantity).toBeLessThanOrEqual(inventory.quantity);
   });
 
   it('keeps the reservation consistent across parallel carts on the same product', async () => {

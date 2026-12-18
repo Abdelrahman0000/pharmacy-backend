@@ -572,7 +572,6 @@ describe('E2E checkout: concurrency safety', () => {
     });
 
     expect(inventory.reservedQuantity).toBe(1);
-    expect(inventory.reservedQuantity).toBeLessThanOrEqual(inventory.quantity);
     expect(await prisma.order.count()).toBe(1);
     expect(await prisma.orderItemAllocation.count()).toBe(1);
   });

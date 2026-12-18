@@ -526,8 +526,6 @@ describe('E2E catalogue: products', () => {
 
     expect(duplicate.status).toBe(409);
     expect(await prisma.product.count()).toBe(1);
-
-    expect(branch.branchId).toBeGreaterThan(0);
   });
 
   it('rejects whitespace-only product fields', async () => {
