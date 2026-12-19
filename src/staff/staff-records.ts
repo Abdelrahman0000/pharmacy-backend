@@ -8,6 +8,7 @@ import {
 import { ROLE_NAMES } from '../auth/role-names.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { UNAASSIGNABLE_ROLES } from './staff-access.js';
+import type { StaffActor } from './staff.types.js';
 
 export type LockedBranch = {
   id: number;
@@ -38,15 +39,33 @@ export type AssignableUser = {
   }[];
 };
 
-export async function lockBranchRow(
+export async function lockBranchRows(
   tx: Prisma.TransactionClient,
-  branchId: number,
-): Promise<LockedBranch> {
-  const rows = await tx.$queryRaw<LockedBranch[]>`
-    SELECT id, name, "isActive" FROM "Branch" WHERE id = ${branchId} FOR UPDATE
-  `;
+  branchIds: number[],
+): Promise<Map<number, LockedBranch>> {
+  const ordered = [...new Set(branchIds)].sort((left, right) => left - right);
+  const locked = new Map<number, LockedBranch>();
 
-  const branch = rows[0];
+  for (const branchId of ordered) {
+    const rows = await tx.$queryRaw<LockedBranch[]>`
+      SELECT id, name, "isActive" FROM "Branch" WHERE id = ${branchId} FOR UPDATE
+    `;
+
+    const branch = rows[0];
+
+    if (branch) {
+      locked.set(branch.id, branch);
+    }
+  }
+
+  return locked;
+}
+
+export function requireActiveBranch(
+  branches: Map<number, LockedBranch>,
+  branchId: number,
+): LockedBranch {
+  const branch = branches.get(branchId);
 
   if (!branch) {
     throw new NotFoundException(`Branch with id ${branchId} not found`);
@@ -64,6 +83,109 @@ export async function lockUserRow(
   userId: number,
 ): Promise<void> {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+}
+
+export async function lockUserRows(
+  tx: Prisma.TransactionClient,
+  userIds: number[],
+): Promise<void> {
+  const ordered = [...new Set(userIds)].sort((left, right) => left - right);
+
+  for (const userId of ordered) {
+    await lockUserRow(tx, userId);
+  }
+}
+
+export async function lockActiveStaffAssignments(
+  tx: Prisma.TransactionClient,
+  userIds: number[],
+): Promise<void> {
+  const ordered = [...new Set(userIds)].sort((left, right) => left - right);
+
+  for (const userId of ordered) {
+    await tx.$queryRaw`
+      SELECT id FROM "UserBranch" WHERE "userId" = ${userId} AND "endedAt" IS NULL FOR UPDATE
+    `;
+  }
+}
+
+export type StaffActorLock = {
+  actor: StaffActor;
+  branches: Map<number, LockedBranch>;
+};
+
+async function readActiveAssignmentBranchIds(
+  tx: Prisma.TransactionClient,
+  userId: number,
+): Promise<number[]> {
+  const rows = await tx.$queryRaw<{ branchId: number }[]>`
+    SELECT "branchId" FROM "UserBranch"
+    WHERE "userId" = ${userId} AND "endedAt" IS NULL
+    ORDER BY "branchId"
+  `;
+
+  return rows.map((row) => row.branchId);
+}
+
+export async function loadLockedStaffActor(
+  tx: Prisma.TransactionClient,
+  actorId: number,
+  assignmentBranchIds: number[],
+  branches: Map<number, LockedBranch>,
+): Promise<StaffActor> {
+  const rows = await tx.$queryRaw<
+    {
+      id: number;
+      isActive: boolean;
+      roleName: string;
+      roleIsActive: boolean;
+    }[]
+  >`
+    SELECT u.id, u."isActive", r.name AS "roleName", r."isActive" AS "roleIsActive"
+    FROM "User" u
+    JOIN "Role" r ON r.id = u."roleId"
+    WHERE u.id = ${actorId}
+  `;
+
+  const actor = rows[0];
+
+  if (!actor || !actor.isActive || !actor.roleIsActive) {
+    throw new ForbiddenException('User is inactive or unavailable');
+  }
+
+  return {
+    id: actor.id,
+    role: actor.roleName,
+    branchIds: assignmentBranchIds.filter(
+      (branchId) => branches.get(branchId)?.isActive === true,
+    ),
+  };
+}
+
+export async function lockStaffActor(
+  tx: Prisma.TransactionClient,
+  actorId: number,
+  relatedUserIds: number[] = [],
+  branchIds: number[] = [],
+): Promise<StaffActorLock> {
+  const userIds = [actorId, ...relatedUserIds];
+
+  await lockUserRows(tx, userIds);
+  await lockActiveStaffAssignments(tx, userIds);
+
+  const assignmentBranchIds = await readActiveAssignmentBranchIds(tx, actorId);
+  const branches = await lockBranchRows(tx, [
+    ...assignmentBranchIds,
+    ...branchIds,
+  ]);
+  const actor = await loadLockedStaffActor(
+    tx,
+    actorId,
+    assignmentBranchIds,
+    branches,
+  );
+
+  return { actor, branches };
 }
 
 export function normalizeEmail(email: string): string {
@@ -89,7 +211,8 @@ export async function lockAndLoadAssignableUser(
     );
   }
 
-  await lockUserRow(tx, match.id);
+  await lockUserRows(tx, [actorId, match.id]);
+  await lockActiveStaffAssignments(tx, [actorId, match.id]);
 
   const user = await tx.user.findUnique({
     where: { id: match.id },

@@ -22,11 +22,12 @@ import {
   assertPhoneAvailable,
   findActiveManagerOnBranch,
   lockAndLoadAssignableUser,
-  lockBranchRow,
-  lockUserRow,
+  lockStaffActor,
+  requireActiveBranch,
   resolveRole,
 } from './staff-records.js';
 import { STAFF_SELECT, toStaffView } from './staff-view.js';
+import type { StaffActor } from './staff.types.js';
 
 const JOB_TITLE_SELECT = {
   id: true,
@@ -79,14 +80,18 @@ export class BranchManagersService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  private async assertCanManage(userId: number) {
-    const actor = await loadStaffActor(this.prisma, userId);
-
+  private assertBranchManagerManagementRole(actor: StaffActor): void {
     if (!BRANCH_MANAGER_MANAGEMENT_ROLES.includes(actor.role)) {
       throw new ForbiddenException(
         'Only a company owner can manage branch managers',
       );
     }
+  }
+
+  private async assertCanManage(userId: number) {
+    const actor = await loadStaffActor(this.prisma, userId);
+
+    this.assertBranchManagerManagementRole(actor);
 
     return actor;
   }
@@ -134,7 +139,16 @@ export class BranchManagersService {
 
     return this.prisma.$transaction(async (tx) => {
       const target = await lockAndLoadAssignableUser(tx, dto.email, actor.id);
-      const branch = await lockBranchRow(tx, dto.branchId);
+      const { actor: lockedActor, branches } = await lockStaffActor(
+        tx,
+        actor.id,
+        [target.id],
+        [dto.branchId],
+      );
+
+      this.assertBranchManagerManagementRole(lockedActor);
+
+      const branch = requireActiveBranch(branches, dto.branchId);
       const jobTitle = await this.resolveManagerJobTitle(tx, dto.jobTitleId);
       const managerRole = await resolveRole(tx, ROLE_NAMES.BRANCH_MANAGER);
 
@@ -179,7 +193,7 @@ export class BranchManagersService {
             userId: target.id,
             oldRoleId: target.role.id,
             newRoleId: managerRole.id,
-            changedById: actor.id,
+            changedById: lockedActor.id,
           },
         });
       }
@@ -208,7 +222,7 @@ export class BranchManagersService {
         branchId: branch.id,
         branchName: branch.name,
         assignmentId: assignment.id,
-        actorId: actor.id,
+        actorId: lockedActor.id,
       });
 
       const saved = await tx.user.findUniqueOrThrow({
@@ -268,7 +282,14 @@ export class BranchManagersService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await lockUserRow(tx, id);
+      const { actor: lockedActor, branches } = await lockStaffActor(
+        tx,
+        actor.id,
+        [id],
+        dto.branchId === undefined ? [] : [dto.branchId],
+      );
+
+      this.assertBranchManagerManagementRole(lockedActor);
 
       const target = await tx.user.findUnique({
         where: { id },
@@ -313,7 +334,7 @@ export class BranchManagersService {
         | null = null;
 
       if (dto.branchId !== undefined && dto.branchId !== activeBranch?.branchId) {
-        const branch = await lockBranchRow(tx, dto.branchId);
+        const branch = requireActiveBranch(branches, dto.branchId);
         const existingManager = await findActiveManagerOnBranch(
           tx,
           branch.id,
@@ -377,7 +398,7 @@ export class BranchManagersService {
           branchId: appointment.branchId,
           branchName: appointment.branchName,
           assignmentId: appointment.assignmentId,
-          actorId: actor.id,
+          actorId: lockedActor.id,
         });
       }
 
@@ -390,7 +411,7 @@ export class BranchManagersService {
           toBranchId: transfer.toBranchId,
           toBranchName: transfer.toBranchName,
           assignmentId: transfer.assignmentId,
-          actorId: actor.id,
+          actorId: lockedActor.id,
         });
       }
 
@@ -411,7 +432,9 @@ export class BranchManagersService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await lockUserRow(tx, id);
+      const { actor: lockedActor } = await lockStaffActor(tx, actor.id, [id]);
+
+      this.assertBranchManagerManagementRole(lockedActor);
 
       const target = await tx.user.findUnique({
         where: { id },
@@ -447,7 +470,7 @@ export class BranchManagersService {
         branchIds: target.branches.map((branch) => branch.branchId),
         branchName: activeBranch ? activeBranch.branch.name : null,
         assignmentId: activeBranch ? activeBranch.id : 0,
-        actorId: actor.id,
+        actorId: lockedActor.id,
       });
 
       const saved = await tx.user.findUniqueOrThrow({

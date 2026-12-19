@@ -21,8 +21,8 @@ import {
 import {
   assertPhoneAvailable,
   lockAndLoadAssignableUser,
-  lockBranchRow,
-  lockUserRow,
+  lockStaffActor,
+  requireActiveBranch,
   resolveRole,
 } from './staff-records.js';
 import { STAFF_SELECT, toStaffView } from './staff-view.js';
@@ -80,12 +80,16 @@ export class EmployeesService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  private async loadManagerActor(userId: number): Promise<StaffActor> {
-    const actor = await loadStaffActor(this.prisma, userId);
-
+  private assertEmployeeManagementRole(actor: StaffActor): void {
     if (!EMPLOYEE_MANAGEMENT_ROLES.includes(actor.role)) {
       throw new ForbiddenException('You are not allowed to manage employees');
     }
+  }
+
+  private async loadManagerActor(userId: number): Promise<StaffActor> {
+    const actor = await loadStaffActor(this.prisma, userId);
+
+    this.assertEmployeeManagementRole(actor);
 
     return actor;
   }
@@ -149,7 +153,18 @@ export class EmployeesService {
 
     return this.prisma.$transaction(async (tx) => {
       const target = await lockAndLoadAssignableUser(tx, dto.email, actor.id);
-      const branch = await lockBranchRow(tx, dto.branchId);
+      const { actor: lockedActor, branches } = await lockStaffActor(
+        tx,
+        actor.id,
+        [target.id],
+        [dto.branchId],
+      );
+
+      this.assertEmployeeManagementRole(lockedActor);
+
+      const branch = requireActiveBranch(branches, dto.branchId);
+
+      this.assertBranchScope(lockedActor, dto.branchId);
       const jobTitle = await this.resolveEmployeeJobTitle(tx, dto.jobTitleId);
       const employeeRole = await resolveRole(tx, ROLE_NAMES.EMPLOYEE);
 
@@ -188,7 +203,7 @@ export class EmployeesService {
             userId: target.id,
             oldRoleId: target.role.id,
             newRoleId: employeeRole.id,
-            changedById: actor.id,
+            changedById: lockedActor.id,
           },
         });
       }
@@ -221,7 +236,7 @@ export class EmployeesService {
         branchId: branch.id,
         branchName: branch.name,
         assignmentId: assignment.id,
-        actorId: actor.id,
+        actorId: lockedActor.id,
       });
 
       const saved = await tx.user.findUniqueOrThrow({
@@ -296,7 +311,14 @@ export class EmployeesService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await lockUserRow(tx, id);
+      const { actor: lockedActor, branches } = await lockStaffActor(
+        tx,
+        actor.id,
+        [id],
+        dto.branchId === undefined ? [] : [dto.branchId],
+      );
+
+      this.assertEmployeeManagementRole(lockedActor);
 
       const target = await tx.user.findUnique({
         where: { id },
@@ -313,9 +335,10 @@ export class EmployeesService {
 
       const currentBranch = target.branches[0] ?? null;
 
-      if (actor.role !== ROLE_NAMES.COMPANY_OWNER) {
+      if (lockedActor.role !== ROLE_NAMES.COMPANY_OWNER) {
         const inScope =
-          currentBranch !== null && actor.branchIds.includes(currentBranch.branchId);
+          currentBranch !== null &&
+          lockedActor.branchIds.includes(currentBranch.branchId);
 
         if (!inScope) {
           throw new NotFoundException(`Employee with id ${id} not found`);
@@ -351,9 +374,9 @@ export class EmployeesService {
         | null = null;
 
       if (dto.branchId !== undefined && dto.branchId !== currentBranch?.branchId) {
-        this.assertBranchScope(actor, dto.branchId);
+        this.assertBranchScope(lockedActor, dto.branchId);
 
-        const branch = await lockBranchRow(tx, dto.branchId);
+        const branch = requireActiveBranch(branches, dto.branchId);
         const now = new Date();
 
         await tx.userBranch.updateMany({
@@ -449,7 +472,7 @@ export class EmployeesService {
           branchId: appointment.branchId,
           branchName: appointment.branchName,
           assignmentId: appointment.assignmentId,
-          actorId: actor.id,
+          actorId: lockedActor.id,
         });
       }
 
@@ -462,7 +485,7 @@ export class EmployeesService {
           toBranchId: transfer.toBranchId,
           toBranchName: transfer.toBranchName,
           assignmentId: transfer.assignmentId,
-          actorId: actor.id,
+          actorId: lockedActor.id,
         });
       }
 
@@ -475,7 +498,7 @@ export class EmployeesService {
           branchIds: notificationBranchId === null ? [] : [notificationBranchId],
           branchName: notificationBranchName,
           userJobTitleId: jobTitleChange.userJobTitleId,
-          actorId: actor.id,
+          actorId: lockedActor.id,
         });
       }
 
@@ -498,7 +521,9 @@ export class EmployeesService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      await lockUserRow(tx, id);
+      const { actor: lockedActor } = await lockStaffActor(tx, actor.id, [id]);
+
+      this.assertEmployeeManagementRole(lockedActor);
 
       const target = await tx.user.findUnique({
         where: { id },
@@ -511,9 +536,10 @@ export class EmployeesService {
 
       const currentBranch = target.branches[0] ?? null;
 
-      if (actor.role !== ROLE_NAMES.COMPANY_OWNER) {
+      if (lockedActor.role !== ROLE_NAMES.COMPANY_OWNER) {
         const inScope =
-          currentBranch !== null && actor.branchIds.includes(currentBranch.branchId);
+          currentBranch !== null &&
+          lockedActor.branchIds.includes(currentBranch.branchId);
 
         if (!inScope) {
           throw new NotFoundException(`Employee with id ${id} not found`);
@@ -544,7 +570,7 @@ export class EmployeesService {
         branchIds: target.branches.map((branch) => branch.branchId),
         branchName: currentBranch ? currentBranch.branch.name : null,
         assignmentId: currentBranch ? currentBranch.id : 0,
-        actorId: actor.id,
+        actorId: lockedActor.id,
       });
 
       const saved = await tx.user.findUniqueOrThrow({
