@@ -286,6 +286,385 @@ export class NotificationsService {
     });
   }
 
+  private async managementRecipients(
+    tx: Prisma.TransactionClient,
+    branchIds: number[],
+    excludedUserIds: number[],
+  ): Promise<{ id: number }[]> {
+    return tx.user.findMany({
+      where: {
+        isActive: true,
+        id: { notIn: excludedUserIds },
+        role: {
+          isActive: true,
+          name: {
+            in: [
+              ROLE_NAMES.COMPANY_OWNER,
+              ROLE_NAMES.MULTI_BRANCH_MANAGER,
+              ROLE_NAMES.BRANCH_MANAGER,
+            ],
+          },
+        },
+        OR: [
+          { role: { name: ROLE_NAMES.COMPANY_OWNER } },
+          {
+            branches: {
+              some: {
+                branchId: { in: branchIds },
+                endedAt: null,
+              },
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+  }
+
+  async notifyBranchManagerAppointed(
+    tx: Prisma.TransactionClient,
+    params: {
+      managerId: number;
+      managerName: string;
+      branchId: number;
+      branchName: string;
+      assignmentId: number;
+      actorId: number;
+    },
+  ): Promise<void> {
+    const recipients = await this.managementRecipients(
+      tx,
+      [params.branchId],
+      [params.actorId, params.managerId],
+    );
+
+    const dedupeKey = this.buildDedupeKey(
+      'staff',
+      'branch_manager',
+      params.managerId,
+      'appointed',
+      params.assignmentId,
+    );
+
+    const drafts: NotificationDraft[] = recipients.map((recipient) => ({
+      userId: recipient.id,
+      type: NOTIFICATION_TYPES.BRANCH_MANAGER_APPOINTED,
+      title: 'Branch manager appointed',
+      body: `${params.managerName} is now the branch manager of ${params.branchName}.`,
+      dedupeKey,
+    }));
+
+    if (params.managerId !== params.actorId) {
+      drafts.push({
+        userId: params.managerId,
+        type: NOTIFICATION_TYPES.BRANCH_MANAGER_APPOINTED,
+        title: 'Branch manager appointment',
+        body: `You are now the branch manager of ${params.branchName}.`,
+        dedupeKey,
+      });
+    }
+
+    await this.createManyInTransaction(tx, drafts);
+  }
+
+  async notifyBranchManagerDeactivated(
+    tx: Prisma.TransactionClient,
+    params: {
+      managerId: number;
+      managerName: string;
+      branchIds: number[];
+      branchName: string | null;
+      assignmentId: number;
+      actorId: number;
+    },
+  ): Promise<void> {
+    const recipients = await this.managementRecipients(
+      tx,
+      params.branchIds,
+      [params.actorId, params.managerId],
+    );
+
+    const dedupeKey = this.buildDedupeKey(
+      'staff',
+      'branch_manager',
+      params.managerId,
+      'deactivated',
+      params.assignmentId,
+    );
+
+    const branchLabel = params.branchName
+      ? ` of ${params.branchName}`
+      : '';
+
+    const drafts: NotificationDraft[] = recipients.map((recipient) => ({
+      userId: recipient.id,
+      type: NOTIFICATION_TYPES.BRANCH_MANAGER_DEACTIVATED,
+      title: 'Branch manager deactivated',
+      body: `${params.managerName} is no longer a branch manager${branchLabel}.`,
+      dedupeKey,
+    }));
+
+    if (params.managerId !== params.actorId) {
+      drafts.push({
+        userId: params.managerId,
+        type: NOTIFICATION_TYPES.BRANCH_MANAGER_DEACTIVATED,
+        title: 'Branch manager assignment ended',
+        body: `Your branch manager assignment${branchLabel} has been deactivated.`,
+        dedupeKey,
+      });
+    }
+
+    await this.createManyInTransaction(tx, drafts);
+  }
+
+  async notifyBranchManagerTransferred(
+    tx: Prisma.TransactionClient,
+    params: {
+      managerId: number;
+      managerName: string;
+      fromBranchId: number;
+      fromBranchName: string;
+      toBranchId: number;
+      toBranchName: string;
+      assignmentId: number;
+      actorId: number;
+    },
+  ): Promise<void> {
+    const recipients = await this.managementRecipients(
+      tx,
+      [params.fromBranchId, params.toBranchId],
+      [params.actorId, params.managerId],
+    );
+
+    const dedupeKey = this.buildDedupeKey(
+      'staff',
+      'branch_manager',
+      params.managerId,
+      'transferred',
+      params.fromBranchId,
+      params.toBranchId,
+      params.assignmentId,
+    );
+
+    const drafts: NotificationDraft[] = recipients.map((recipient) => ({
+      userId: recipient.id,
+      type: NOTIFICATION_TYPES.BRANCH_MANAGER_TRANSFERRED,
+      title: 'Branch manager transferred',
+      body: `${params.managerName} moved from ${params.fromBranchName} to ${params.toBranchName} as branch manager.`,
+      dedupeKey,
+    }));
+
+    if (params.managerId !== params.actorId) {
+      drafts.push({
+        userId: params.managerId,
+        type: NOTIFICATION_TYPES.BRANCH_MANAGER_TRANSFERRED,
+        title: 'Branch manager transfer',
+        body: `You are now the branch manager of ${params.toBranchName}, previously ${params.fromBranchName}.`,
+        dedupeKey,
+      });
+    }
+
+    await this.createManyInTransaction(tx, drafts);
+  }
+
+  async notifyEmployeeAppointed(
+    tx: Prisma.TransactionClient,
+    params: {
+      employeeId: number;
+      employeeName: string;
+      branchId: number;
+      branchName: string;
+      assignmentId: number;
+      actorId: number;
+    },
+  ): Promise<void> {
+    const recipients = await this.managementRecipients(
+      tx,
+      [params.branchId],
+      [params.actorId, params.employeeId],
+    );
+
+    const dedupeKey = this.buildDedupeKey(
+      'staff',
+      'employee',
+      params.employeeId,
+      'appointed',
+      params.assignmentId,
+    );
+
+    const drafts: NotificationDraft[] = recipients.map((recipient) => ({
+      userId: recipient.id,
+      type: NOTIFICATION_TYPES.EMPLOYEE_APPOINTED,
+      title: 'Employee appointed',
+      body: `${params.employeeName} joined ${params.branchName} as an employee.`,
+      dedupeKey,
+    }));
+
+    if (params.employeeId !== params.actorId) {
+      drafts.push({
+        userId: params.employeeId,
+        type: NOTIFICATION_TYPES.EMPLOYEE_APPOINTED,
+        title: 'Employee appointment',
+        body: `You are now an employee at ${params.branchName}.`,
+        dedupeKey,
+      });
+    }
+
+    await this.createManyInTransaction(tx, drafts);
+  }
+
+  async notifyEmployeeDeactivated(
+    tx: Prisma.TransactionClient,
+    params: {
+      employeeId: number;
+      employeeName: string;
+      branchIds: number[];
+      branchName: string | null;
+      assignmentId: number;
+      actorId: number;
+    },
+  ): Promise<void> {
+    const recipients = await this.managementRecipients(
+      tx,
+      params.branchIds,
+      [params.actorId, params.employeeId],
+    );
+
+    const dedupeKey = this.buildDedupeKey(
+      'staff',
+      'employee',
+      params.employeeId,
+      'deactivated',
+      params.assignmentId,
+    );
+
+    const branchLabel = params.branchName
+      ? ` at ${params.branchName}`
+      : '';
+
+    const drafts: NotificationDraft[] = recipients.map((recipient) => ({
+      userId: recipient.id,
+      type: NOTIFICATION_TYPES.EMPLOYEE_DEACTIVATED,
+      title: 'Employee deactivated',
+      body: `${params.employeeName} is no longer an active employee${branchLabel}.`,
+      dedupeKey,
+    }));
+
+    if (params.employeeId !== params.actorId) {
+      drafts.push({
+        userId: params.employeeId,
+        type: NOTIFICATION_TYPES.EMPLOYEE_DEACTIVATED,
+        title: 'Employee assignment ended',
+        body: `Your employee assignment${branchLabel} has been deactivated.`,
+        dedupeKey,
+      });
+    }
+
+    await this.createManyInTransaction(tx, drafts);
+  }
+
+  async notifyEmployeeJobTitleChanged(
+    tx: Prisma.TransactionClient,
+    params: {
+      employeeId: number;
+      employeeName: string;
+      previousJobTitleName: string;
+      jobTitleName: string;
+      branchIds: number[];
+      branchName: string | null;
+      userJobTitleId: number;
+      actorId: number;
+    },
+  ): Promise<void> {
+    const recipients = await this.managementRecipients(
+      tx,
+      params.branchIds,
+      [params.actorId, params.employeeId],
+    );
+
+    const dedupeKey = this.buildDedupeKey(
+      'staff',
+      'employee',
+      params.employeeId,
+      'job_title',
+      params.userJobTitleId,
+    );
+
+    const branchLabel = params.branchName
+      ? ` at ${params.branchName}`
+      : '';
+
+    const drafts: NotificationDraft[] = recipients.map((recipient) => ({
+      userId: recipient.id,
+      type: NOTIFICATION_TYPES.EMPLOYEE_JOB_TITLE_CHANGED,
+      title: 'Employee job title changed',
+      body: `${params.employeeName}${branchLabel} moved from ${params.previousJobTitleName} to ${params.jobTitleName}.`,
+      dedupeKey,
+    }));
+
+    if (params.employeeId !== params.actorId) {
+      drafts.push({
+        userId: params.employeeId,
+        type: NOTIFICATION_TYPES.EMPLOYEE_JOB_TITLE_CHANGED,
+        title: 'Job title changed',
+        body: `Your job title changed from ${params.previousJobTitleName} to ${params.jobTitleName}.`,
+        dedupeKey,
+      });
+    }
+
+    await this.createManyInTransaction(tx, drafts);
+  }
+
+  async notifyEmployeeBranchChanged(
+    tx: Prisma.TransactionClient,
+    params: {
+      employeeId: number;
+      employeeName: string;
+      fromBranchId: number;
+      fromBranchName: string;
+      toBranchId: number;
+      toBranchName: string;
+      assignmentId: number;
+      actorId: number;
+    },
+  ): Promise<void> {
+    const recipients = await this.managementRecipients(
+      tx,
+      [params.fromBranchId, params.toBranchId],
+      [params.actorId, params.employeeId],
+    );
+
+    const dedupeKey = this.buildDedupeKey(
+      'staff',
+      'employee',
+      params.employeeId,
+      'branch_changed',
+      params.fromBranchId,
+      params.toBranchId,
+      params.assignmentId,
+    );
+
+    const drafts: NotificationDraft[] = recipients.map((recipient) => ({
+      userId: recipient.id,
+      type: NOTIFICATION_TYPES.EMPLOYEE_BRANCH_CHANGED,
+      title: 'Employee branch changed',
+      body: `${params.employeeName} moved from ${params.fromBranchName} to ${params.toBranchName}.`,
+      dedupeKey,
+    }));
+
+    if (params.employeeId !== params.actorId) {
+      drafts.push({
+        userId: params.employeeId,
+        type: NOTIFICATION_TYPES.EMPLOYEE_BRANCH_CHANGED,
+        title: 'Branch assignment changed',
+        body: `You moved from ${params.fromBranchName} to ${params.toBranchName}.`,
+        dedupeKey,
+      });
+    }
+
+    await this.createManyInTransaction(tx, drafts);
+  }
+
   async findMine(userId: number, dto: FindNotificationsDto) {
     const where: Prisma.NotificationWhereInput = {
       userId,
