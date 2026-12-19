@@ -39,15 +39,33 @@ export type AssignableUser = {
   }[];
 };
 
-export async function lockBranchRow(
+export async function lockBranchRows(
   tx: Prisma.TransactionClient,
-  branchId: number,
-): Promise<LockedBranch> {
-  const rows = await tx.$queryRaw<LockedBranch[]>`
-    SELECT id, name, "isActive" FROM "Branch" WHERE id = ${branchId} FOR UPDATE
-  `;
+  branchIds: number[],
+): Promise<Map<number, LockedBranch>> {
+  const ordered = [...new Set(branchIds)].sort((left, right) => left - right);
+  const locked = new Map<number, LockedBranch>();
 
-  const branch = rows[0];
+  for (const branchId of ordered) {
+    const rows = await tx.$queryRaw<LockedBranch[]>`
+      SELECT id, name, "isActive" FROM "Branch" WHERE id = ${branchId} FOR UPDATE
+    `;
+
+    const branch = rows[0];
+
+    if (branch) {
+      locked.set(branch.id, branch);
+    }
+  }
+
+  return locked;
+}
+
+export function requireActiveBranch(
+  branches: Map<number, LockedBranch>,
+  branchId: number,
+): LockedBranch {
+  const branch = branches.get(branchId);
 
   if (!branch) {
     throw new NotFoundException(`Branch with id ${branchId} not found`);
@@ -91,9 +109,29 @@ export async function lockActiveStaffAssignments(
   }
 }
 
+export type StaffActorLock = {
+  actor: StaffActor;
+  branches: Map<number, LockedBranch>;
+};
+
+async function readActiveAssignmentBranchIds(
+  tx: Prisma.TransactionClient,
+  userId: number,
+): Promise<number[]> {
+  const rows = await tx.$queryRaw<{ branchId: number }[]>`
+    SELECT "branchId" FROM "UserBranch"
+    WHERE "userId" = ${userId} AND "endedAt" IS NULL
+    ORDER BY "branchId"
+  `;
+
+  return rows.map((row) => row.branchId);
+}
+
 export async function loadLockedStaffActor(
   tx: Prisma.TransactionClient,
   actorId: number,
+  assignmentBranchIds: number[],
+  branches: Map<number, LockedBranch>,
 ): Promise<StaffActor> {
   const rows = await tx.$queryRaw<
     {
@@ -115,18 +153,12 @@ export async function loadLockedStaffActor(
     throw new ForbiddenException('User is inactive or unavailable');
   }
 
-  const branches = await tx.$queryRaw<{ branchId: number }[]>`
-    SELECT ub."branchId"
-    FROM "UserBranch" ub
-    JOIN "Branch" b ON b.id = ub."branchId"
-    WHERE ub."userId" = ${actorId} AND ub."endedAt" IS NULL AND b."isActive" = true
-    ORDER BY ub."branchId"
-  `;
-
   return {
     id: actor.id,
     role: actor.roleName,
-    branchIds: branches.map((branch) => branch.branchId),
+    branchIds: assignmentBranchIds.filter(
+      (branchId) => branches.get(branchId)?.isActive === true,
+    ),
   };
 }
 
@@ -134,13 +166,26 @@ export async function lockStaffActor(
   tx: Prisma.TransactionClient,
   actorId: number,
   relatedUserIds: number[] = [],
-): Promise<StaffActor> {
+  branchIds: number[] = [],
+): Promise<StaffActorLock> {
   const userIds = [actorId, ...relatedUserIds];
 
   await lockUserRows(tx, userIds);
   await lockActiveStaffAssignments(tx, userIds);
 
-  return loadLockedStaffActor(tx, actorId);
+  const assignmentBranchIds = await readActiveAssignmentBranchIds(tx, actorId);
+  const branches = await lockBranchRows(tx, [
+    ...assignmentBranchIds,
+    ...branchIds,
+  ]);
+  const actor = await loadLockedStaffActor(
+    tx,
+    actorId,
+    assignmentBranchIds,
+    branches,
+  );
+
+  return { actor, branches };
 }
 
 export function normalizeEmail(email: string): string {

@@ -134,6 +134,74 @@ async function waitForUserRowLockWait(timeoutMs = 10_000): Promise<void> {
   throw new Error('the staff mutation never waited on the actor row lock');
 }
 
+async function branchRowLockWaitObserved(timeoutMs = 8_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const rows = await prisma.$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+        AND wait_event_type = 'Lock'
+        AND pid <> pg_backend_pid()
+        AND query LIKE '%"Branch"%'
+    `;
+
+    if ((rows[0]?.count ?? 0) > 0) {
+      return true;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  return false;
+}
+
+function holdBranchRowAndDeactivate(branchId: number) {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markLocked = () => {};
+  const locked = new Promise<void>((resolve) => {
+    markLocked = resolve;
+  });
+
+  const done = prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Branch" WHERE id = ${branchId} FOR UPDATE`;
+      markLocked();
+      await released;
+      await tx.branch.update({
+        where: { id: branchId },
+        data: { isActive: false },
+      });
+    },
+    { timeout: 20_000 },
+  );
+
+  return { done, locked, release };
+}
+
+async function expectMutationBlockedOnBranchRow<T>(
+  pending: Promise<T>,
+  holder: ReturnType<typeof holdBranchRowAndDeactivate>,
+): Promise<void> {
+  const settled = pending.then(
+    () => undefined,
+    () => undefined,
+  );
+
+  try {
+    expect(await branchRowLockWaitObserved()).toBe(true);
+  } finally {
+    holder.release();
+    await holder.done;
+  }
+
+  await settled;
+}
+
 function readStaffState(userId: number) {
   return prisma.user.findUniqueOrThrow({
     where: { id: userId },
@@ -1561,5 +1629,180 @@ describe('staff actor authorization races', () => {
     const managerState = await readStaffState(managerCandidate.id);
     expect(managerState.role.name).toBe('BRANCH_MANAGER');
     expect(managerState.branches[0]?.branchId).toBe(secondBranch.id);
+  });
+});
+
+describe('branch deactivation races', () => {
+  it('rejects an employee profile update when the actor branch is deactivated concurrently', async () => {
+    const branch = await createBranch(prisma);
+    const manager = await makeUser('BRANCH_MANAGER', { branchId: branch.id });
+    const employee = await makeUser('EMPLOYEE', { branchId: branch.id });
+    await assignJobTitle(prisma, employee.id, cashierTitleId);
+    const originalName = employee.name;
+
+    const holder = holdBranchRowAndDeactivate(branch.id);
+    await holder.locked;
+
+    const pending = employees.update(manager.id, employee.id, {
+      name: 'Renamed After Deactivation',
+    });
+
+    await expectMutationBlockedOnBranchRow(pending, holder);
+
+    await expect(pending).rejects.toBeInstanceOf(NotFoundException);
+
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { id: employee.id },
+      select: { name: true, isActive: true },
+    });
+    expect(stored.name).toBe(originalName);
+    expect(stored.isActive).toBe(true);
+    expect(await prisma.notification.count()).toBe(0);
+  });
+
+  it('rejects an employee deactivation when the actor branch is deactivated concurrently', async () => {
+    const branch = await createBranch(prisma);
+    const manager = await makeUser('BRANCH_MANAGER', { branchId: branch.id });
+    const employee = await makeUser('EMPLOYEE', { branchId: branch.id });
+    await assignJobTitle(prisma, employee.id, cashierTitleId);
+
+    const holder = holdBranchRowAndDeactivate(branch.id);
+    await holder.locked;
+
+    const pending = employees.deactivate(manager.id, employee.id);
+
+    await expectMutationBlockedOnBranchRow(pending, holder);
+
+    await expect(pending).rejects.toBeInstanceOf(NotFoundException);
+
+    const stored = await readStaffState(employee.id);
+    expect(stored.isActive).toBe(true);
+    expect(stored.branches).toHaveLength(1);
+    expect(stored.branches[0]?.endedAt).toBeNull();
+    expect(stored.jobTitles).toHaveLength(1);
+    expect(stored.jobTitles[0]?.endedAt).toBeNull();
+    expect(await prisma.notification.count()).toBe(0);
+  });
+
+  it('rejects an employee appointment when the actor branch is deactivated concurrently', async () => {
+    const branch = await createBranch(prisma);
+    const manager = await makeUser('BRANCH_MANAGER', { branchId: branch.id });
+    const candidate = await makeUser('CUSTOMER');
+
+    const holder = holdBranchRowAndDeactivate(branch.id);
+    await holder.locked;
+
+    const pending = employees.create(manager.id, {
+      email: candidate.email,
+      branchId: branch.id,
+      jobTitleId: cashierTitleId,
+    });
+
+    await expectMutationBlockedOnBranchRow(pending, holder);
+
+    await expect(pending).rejects.toBeInstanceOf(BadRequestException);
+    await expect(pending).rejects.toThrow(/is not active/);
+
+    await expectUntouchedUser(candidate.id, 'CUSTOMER');
+  });
+
+  it('rejects an employee appointment when the destination branch is deactivated concurrently', async () => {
+    const branch = await createBranch(prisma);
+    const owner = await makeUser('COMPANY_OWNER');
+    const candidate = await makeUser('CUSTOMER');
+
+    const holder = holdBranchRowAndDeactivate(branch.id);
+    await holder.locked;
+
+    const pending = employees.create(owner.id, {
+      email: candidate.email,
+      branchId: branch.id,
+      jobTitleId: cashierTitleId,
+    });
+
+    await expectMutationBlockedOnBranchRow(pending, holder);
+
+    await expect(pending).rejects.toBeInstanceOf(BadRequestException);
+    await expect(pending).rejects.toThrow(/is not active/);
+
+    await expectUntouchedUser(candidate.id, 'CUSTOMER');
+  });
+
+  it('rejects an owner transfer when the destination branch is deactivated concurrently', async () => {
+    const origin = await createBranch(prisma);
+    const destination = await createBranch(prisma);
+    const owner = await makeUser('COMPANY_OWNER');
+    const employee = await makeUser('EMPLOYEE', { branchId: origin.id });
+    await assignJobTitle(prisma, employee.id, cashierTitleId);
+
+    const holder = holdBranchRowAndDeactivate(destination.id);
+    await holder.locked;
+
+    const pending = employees.update(owner.id, employee.id, {
+      branchId: destination.id,
+    });
+
+    await expectMutationBlockedOnBranchRow(pending, holder);
+
+    await expect(pending).rejects.toBeInstanceOf(BadRequestException);
+    await expect(pending).rejects.toThrow(/is not active/);
+
+    const stored = await readStaffState(employee.id);
+    expect(stored.isActive).toBe(true);
+    expect(stored.branches).toHaveLength(1);
+    expect(stored.branches[0]?.branchId).toBe(origin.id);
+    expect(stored.branches[0]?.endedAt).toBeNull();
+    expect(await prisma.notification.count()).toBe(0);
+  });
+
+  it('rejects a manager transfer into a branch that is deactivated concurrently', async () => {
+    const ownBranch = await createBranch(prisma);
+    const destination = await createBranch(prisma);
+    const manager = await makeUser('BRANCH_MANAGER', { branchId: ownBranch.id });
+    await assignBranch(prisma, manager.id, destination.id);
+    const employee = await makeUser('EMPLOYEE', { branchId: ownBranch.id });
+    await assignJobTitle(prisma, employee.id, cashierTitleId);
+
+    const holder = holdBranchRowAndDeactivate(destination.id);
+    await holder.locked;
+
+    const pending = employees.update(manager.id, employee.id, {
+      branchId: destination.id,
+    });
+
+    await expectMutationBlockedOnBranchRow(pending, holder);
+
+    await expect(pending).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(pending).rejects.toThrow(
+      /You can only manage employees of your own branch/,
+    );
+
+    const stored = await readStaffState(employee.id);
+    expect(stored.isActive).toBe(true);
+    expect(stored.branches).toHaveLength(1);
+    expect(stored.branches[0]?.branchId).toBe(ownBranch.id);
+    expect(stored.branches[0]?.endedAt).toBeNull();
+    expect(await prisma.notification.count()).toBe(0);
+  });
+
+  it('rejects a branch manager appointment when the branch is deactivated concurrently', async () => {
+    const branch = await createBranch(prisma);
+    const owner = await makeUser('COMPANY_OWNER');
+    const candidate = await makeUser('CUSTOMER');
+
+    const holder = holdBranchRowAndDeactivate(branch.id);
+    await holder.locked;
+
+    const pending = branchManagers.appoint(owner.id, {
+      email: candidate.email,
+      branchId: branch.id,
+    });
+
+    await expectMutationBlockedOnBranchRow(pending, holder);
+
+    await expect(pending).rejects.toBeInstanceOf(BadRequestException);
+    await expect(pending).rejects.toThrow(/is not active/);
+
+    await expectUntouchedUser(candidate.id, 'CUSTOMER');
   });
 });

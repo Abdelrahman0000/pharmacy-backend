@@ -22,8 +22,8 @@ import {
   assertPhoneAvailable,
   findActiveManagerOnBranch,
   lockAndLoadAssignableUser,
-  lockBranchRow,
   lockStaffActor,
+  requireActiveBranch,
   resolveRole,
 } from './staff-records.js';
 import { STAFF_SELECT, toStaffView } from './staff-view.js';
@@ -139,11 +139,16 @@ export class BranchManagersService {
 
     return this.prisma.$transaction(async (tx) => {
       const target = await lockAndLoadAssignableUser(tx, dto.email, actor.id);
-      const lockedActor = await lockStaffActor(tx, actor.id, [target.id]);
+      const { actor: lockedActor, branches } = await lockStaffActor(
+        tx,
+        actor.id,
+        [target.id],
+        [dto.branchId],
+      );
 
       this.assertBranchManagerManagementRole(lockedActor);
 
-      const branch = await lockBranchRow(tx, dto.branchId);
+      const branch = requireActiveBranch(branches, dto.branchId);
       const jobTitle = await this.resolveManagerJobTitle(tx, dto.jobTitleId);
       const managerRole = await resolveRole(tx, ROLE_NAMES.BRANCH_MANAGER);
 
@@ -277,7 +282,12 @@ export class BranchManagersService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const lockedActor = await lockStaffActor(tx, actor.id, [id]);
+      const { actor: lockedActor, branches } = await lockStaffActor(
+        tx,
+        actor.id,
+        [id],
+        dto.branchId === undefined ? [] : [dto.branchId],
+      );
 
       this.assertBranchManagerManagementRole(lockedActor);
 
@@ -324,7 +334,7 @@ export class BranchManagersService {
         | null = null;
 
       if (dto.branchId !== undefined && dto.branchId !== activeBranch?.branchId) {
-        const branch = await lockBranchRow(tx, dto.branchId);
+        const branch = requireActiveBranch(branches, dto.branchId);
         const existingManager = await findActiveManagerOnBranch(
           tx,
           branch.id,
@@ -422,7 +432,7 @@ export class BranchManagersService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const lockedActor = await lockStaffActor(tx, actor.id, [id]);
+      const { actor: lockedActor } = await lockStaffActor(tx, actor.id, [id]);
 
       this.assertBranchManagerManagementRole(lockedActor);
 
