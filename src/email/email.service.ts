@@ -5,7 +5,7 @@ type MailSender = { email: string; name?: string };
 
 type MailContent = {
   preheader: string;
-  icon: string;
+  iconSvg: string;
   title: string;
   lead: string;
   buttonLabel: string;
@@ -37,7 +37,7 @@ function renderLayout(content: MailContent): string {
         </div>
         <div style="height: 4px; background-color: #08a878;"></div>
         <div style="padding: 32px 26px; text-align: center;">
-          <div style="font-size: 34px; line-height: 1;">${content.icon}</div>
+          <div style="line-height: 0;">${content.iconSvg}</div>
           <h1 style="margin: 16px 0 12px; color: #102a56; font-size: 22px; line-height: 1.5;">${content.title}</h1>
           <p style="margin: 0 0 24px; color: #4a5b72; font-size: 15px; line-height: 1.9;">${content.lead}</p>
           <a href="${content.buttonUrl}" style="display: inline-block; padding: 14px 34px; background-color: #08a878; color: #ffffff; text-decoration: none; font-size: 15px; font-weight: bold; border-radius: 10px;">${content.buttonLabel}</a>
@@ -122,7 +122,8 @@ export class EmailService {
       'تأكيد بريدك الإلكتروني — Pharmora',
       renderLayout({
         preheader: 'أكد بريدك الإلكتروني لتفعيل حسابك في Pharmora',
-        icon: '✉️',
+        iconSvg:
+          '<svg width="46" height="46" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" role="presentation"><rect x="4" y="11" width="40" height="27" rx="6" fill="#eef5ff" stroke="#102a56" stroke-width="2.5"/><path d="M7 15l17 12 17-12" fill="none" stroke="#08a878" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
         title: 'أكد بريدك الإلكتروني',
         lead: 'أهلًا بيك في Pharmora. اضغط الزرار اللي تحت عشان تفعّل حسابك وتقدر تطلب وتتابع طلباتك.',
         buttonLabel: 'تأكيد البريد',
@@ -142,13 +143,16 @@ export class EmailService {
       'إعادة تعيين كلمة المرور — Pharmora',
       renderLayout({
         preheader: 'رابط إعادة تعيين كلمة المرور لحسابك في Pharmora',
-        icon: '🔐',
+        iconSvg:
+          '<svg width="46" height="46" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" role="presentation"><rect x="10" y="21" width="28" height="20" rx="5" fill="#eef5ff" stroke="#102a56" stroke-width="2.5"/><path d="M16.5 21v-6.5a7.5 7.5 0 0 1 15 0V21" fill="none" stroke="#08a878" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="31" r="3.2" fill="#102a56"/></svg>',
         title: 'إعادة تعيين كلمة المرور',
         lead: 'وصلنا طلب لإعادة تعيين كلمة المرور لحسابك في Pharmora. اضغط الزرار اللي تحت واختار كلمة مرور جديدة.',
         buttonLabel: 'تعيين كلمة مرور جديدة',
         buttonUrl: resetUrl,
-        expiry: 'الرابط صالح لمدة <strong>30 دقيقة</strong>، وبيشتغل مرة واحدة.',
-        footnote: 'لو ما طلبتش تغيير كلمة المرور، تجاهل الرسالة دي وكلمة المرور القديمة هتفضل شغالة.',
+        expiry:
+          'الرابط صالح لمدة <strong>30 دقيقة</strong>، وبيشتغل مرة واحدة.',
+        footnote:
+          'لو ما طلبتش تغيير كلمة المرور، تجاهل الرسالة دي وكلمة المرور القديمة هتفضل شغالة.',
       }),
       'Failed to send password reset email',
     );
@@ -164,7 +168,7 @@ export class EmailService {
           </div>
           <div style="height: 4px; background-color: #08a878;"></div>
           <div style="padding: 32px 26px; text-align: center;">
-            <div style="font-size: 34px; line-height: 1;">🚚</div>
+            <div style="line-height: 0;"><svg width="46" height="46" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" role="presentation"><rect x="3" y="15" width="25" height="17" rx="3" fill="#eef5ff" stroke="#102a56" stroke-width="2.5"/><path d="M28 21h7.5l6.5 6.5V32H28z" fill="#eef5ff" stroke="#102a56" stroke-width="2.5" stroke-linejoin="round"/><circle cx="13.5" cy="35.5" r="4" fill="#08a878"/><circle cx="34" cy="35.5" r="4" fill="#08a878"/></svg></div>
             <h1 style="margin: 16px 0 12px; color: #102a56; font-size: 22px;">تأكيد استلام الطلب</h1>
             <p style="margin: 0 0 18px; color: #4a5b72; font-size: 15px; line-height: 1.9;">طلبك <strong>${orderNumber}</strong> خرج للتوصيل. ادّي الكود ده للمندوب وقت الاستلام بس.</p>
             <div style="display: inline-block; padding: 14px 28px; background-color: #ddf7f1; color: #102a56; font-size: 26px; font-weight: bold; letter-spacing: 8px; border-radius: 10px;">${otp}</div>
