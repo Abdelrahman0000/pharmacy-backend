@@ -119,11 +119,12 @@ Three layers run in CI on every push and every pull request:
 | Integration | `vitest.config.integration.ts` | `pharmacy_test_db` |
 | E2E | `vitest.config.e2e.ts` | `pharmacy_test_db` |
 
-### Running the E2E suite locally
+### Running the integration and E2E suites locally
 
-The suite boots the real `AppModule` over supertest and talks to a real
-Postgres. It refuses to start unless the target is local and named
-`pharmacy_test_db` (see `test/integration/support/database-target.ts`).
+Both suites talk to a real Postgres and share one resolver,
+`test/integration/support/test-environment.ts`. They refuse to start unless the
+target is local and named `pharmacy_test_db` (see
+`test/integration/support/database-target.ts`).
 
 ```bash
 # 1. Start a throwaway Postgres
@@ -131,21 +132,36 @@ docker run --rm -d --name pharmacy-test-db \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=pharmacy_test_db -p 5432:5432 postgres:16-alpine
 
-# 2. Point the suite at it
+# 2. Point the suites at it
 cat > .env.test <<'EOF'
 TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db
-JWT_SECRET=e2e-local-jwt-secret
+JWT_SECRET=local-test-jwt-secret
 EOF
 
-# 3. Run
+# 3. Build the schema, then run
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db" \
+  npx prisma migrate deploy --config prisma7.config.ts
+npm run test:integration
 npm run test:e2e
 ```
 
+`.env.test` is gitignored. If your Postgres uses different credentials, change
+the URL in `.env.test`; never change the resolver or the validator.
+
+`TEST_DATABASE_URL` resolves in this order:
+
+1. A value exported in the process environment (CI, `export`, `env -i`).
+2. A value declared in `.env.test` at the repository root.
+3. Otherwise the suite fails with `TEST_DATABASE_URL is not set`. There is no
+   credential fallback, so a missing configuration is never silently replaced
+   by a default user and password.
+
 `test/global-setup.ts` applies `prisma migrate deploy` to that database before
-the first spec runs. `test/setup-e2e.ts` asserts the target and fills inert
-defaults for `DELIVERY_OTP_SECRET` and `FRONTEND_URL`. Every spec truncates all
-tables in `beforeEach`, so specs are order-independent; `fileParallelism` stays
-off because they share one schema.
+the first E2E spec runs. `test/setup-e2e.ts` and
+`test/integration/support/setup.ts` assert the same target and fill inert
+defaults for `DELIVERY_OTP_SECRET` and `FRONTEND_URL`. Every E2E spec truncates
+all tables in `beforeEach`, so specs are order-independent; `fileParallelism`
+stays off because they share one schema.
 
 ### What the E2E suite covers
 
@@ -159,6 +175,8 @@ off because they share one schema.
 | `delivery` | Zones, addresses, trips, driver assignment, OTP, cash, returns |
 | `inventory` | Batches, FEFO allocation, stock requests, transfers, ledger |
 | `purchases-catalogue` | Suppliers, purchases, products, branches, branch products |
+| `notifications` | Order and delivery notification recipients |
+| `staff-management` | Employees, branch managers, actor authorization |
 | `db-safety` | Idempotency, concurrency, rollback, schema invariants |
 
 `test/e2e/support/app.ts` replaces the email transport with an in-memory

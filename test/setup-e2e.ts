@@ -1,17 +1,7 @@
-import { resolve } from 'node:path';
-import { config } from 'dotenv';
+import { applyTestDatabaseUrl } from './integration/support/test-environment.js';
 
-import { assertLocalTestDatabase } from './integration/support/database-target.js';
+applyTestDatabaseUrl();
 
-config({
-  path: resolve(process.cwd(), '.env.test'),
-});
-
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
-
-assertLocalTestDatabase(testDatabaseUrl);
-
-process.env.DATABASE_URL = testDatabaseUrl;
 process.env.NODE_ENV = 'test';
 
 if (!process.env.JWT_SECRET) {
