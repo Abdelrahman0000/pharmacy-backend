@@ -1,13 +1,7 @@
-import { assertLocalTestDatabase } from './database-target.js';
+import { applyTestDatabaseUrl } from './test-environment.js';
 
-const fallbackUrl = 'postgresql://postgres:postgres@127.0.0.1:5432/pharmacy_test_db';
+applyTestDatabaseUrl();
 
-const databaseUrl = process.env.TEST_DATABASE_URL ?? fallbackUrl;
-
-assertLocalTestDatabase(databaseUrl);
-
-process.env.DATABASE_URL = databaseUrl;
-process.env.TEST_DATABASE_URL = databaseUrl;
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET ?? 'integration-test-secret';
 process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? '1h';
