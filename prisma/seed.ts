@@ -114,8 +114,16 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
 
 function labelFor(code: string): string {
   const words = code.toLowerCase().split('_');
-  return words[0].charAt(0).toUpperCase() + words[0].slice(1) + ' ' + words.slice(1).join(' ');
+  return (
+    words[0].charAt(0).toUpperCase() +
+    words[0].slice(1) +
+    ' ' +
+    words.slice(1).join(' ')
+  );
 }
+
+const BRANCH_OPENING_MINUTES = 9 * 60;
+const BRANCH_CLOSING_MINUTES = 23 * 60;
 
 async function main() {
   const connectionString = process.env.DATABASE_URL;
@@ -178,8 +186,34 @@ async function main() {
       }
     }
 
+    const branches = await prisma.branch.findMany({ select: { id: true } });
+    let schedules = 0;
+
+    for (const branch of branches) {
+      for (let dayOfWeek = 0; dayOfWeek <= 6; dayOfWeek += 1) {
+        const existing = await prisma.branchSchedule.findFirst({
+          where: { branchId: branch.id, dayOfWeek, date: null },
+          select: { id: true },
+        });
+
+        if (existing) {
+          continue;
+        }
+
+        await prisma.branchSchedule.create({
+          data: {
+            branchId: branch.id,
+            dayOfWeek,
+            opensAtMinutes: BRANCH_OPENING_MINUTES,
+            closesAtMinutes: BRANCH_CLOSING_MINUTES,
+          },
+        });
+        schedules += 1;
+      }
+    }
+
     console.log(
-      `Seed complete: ${ROLES.length} roles, ${ALL_PERMISSIONS.length} permissions, ${linked} role-permission links.`,
+      `Seed complete: ${ROLES.length} roles, ${ALL_PERMISSIONS.length} permissions, ${linked} role-permission links, ${schedules} branch schedules added for ${branches.length} branches.`,
     );
   } finally {
     await prisma.$disconnect();
