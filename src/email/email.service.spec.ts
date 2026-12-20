@@ -77,6 +77,23 @@ describe('EmailService', () => {
     expect(payload.htmlContent).toContain('30 دقيقة');
   });
 
+  it('sends the reset link with the encoded token', async () => {
+    const { service, fetchMock } = buildService();
+
+    await service.sendPasswordResetEmail(
+      'customer@example.com',
+      'reset+/token',
+    );
+
+    const payload = sentPayload(fetchMock);
+    expect(payload.to).toEqual([{ email: 'customer@example.com' }]);
+    expect(payload.subject).toBe('إعادة تعيين كلمة المرور — Pharmora');
+    expect(payload.htmlContent).toContain(
+      'https://pharmacy.example.com/reset-password?token=reset%2B%2Ftoken',
+    );
+    expect(payload.htmlContent).toContain('30 دقيقة');
+  });
+
   it('requires a frontend url to build the verification link', async () => {
     const { service } = buildService({ FRONTEND_URL: '' });
 
