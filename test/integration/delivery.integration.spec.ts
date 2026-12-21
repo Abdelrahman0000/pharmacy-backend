@@ -697,4 +697,54 @@ describe('Failed delivery and returns', () => {
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
+
+  it('applies one sale when two confirmations race with the same OTP', async () => {
+    const { order, otp } = await runningTrip(2);
+
+    const results = await Promise.allSettled([
+      delivery.confirmDelivery(fixture.driverId, order.id, { otp }),
+      delivery.confirmDelivery(fixture.driverId, order.id, { otp }),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(await prisma.sales.count()).toBe(1);
+
+    const stock = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(stock.quantity).toBe(18);
+    expect(stock.reservedQuantity).toBe(0);
+    expect(await prisma.stockMovement.count({ where: { type: 'SALE' } })).toBe(1);
+  });
+
+  it('restores stock once when two inspections race', async () => {
+    const { order } = await runningTrip(2);
+    await delivery.failDelivery(fixture.driverId, order.id, {
+      failureReason: 'CUSTOMER_UNREACHABLE',
+      failureNotes: 'No answer',
+    });
+    const trip = await prisma.deliveryTrip.findFirstOrThrow();
+    await delivery.returnTripToBranch(fixture.driverId, trip.id);
+    await delivery.receiveReturn(fixture.receiverId, order.id);
+    const allocation = await prisma.orderItemAllocation.findFirstOrThrow({
+      where: { orderItem: { orderId: order.id } },
+    });
+    const items = [{ allocationId: allocation.id, damagedQuantity: 0 }];
+
+    const results = await Promise.allSettled([
+      delivery.inspectReturn(fixture.receiverId, order.id, { items }),
+      delivery.inspectReturn(fixture.receiverId, order.id, { items }),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+
+    const stock = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(stock.quantity).toBe(20);
+    expect(stock.reservedQuantity).toBe(0);
+    expect(
+      await prisma.orderEvent.count({ where: { orderId: order.id, type: 'INSPECTION_RESULT' } }),
+    ).toBe(1);
+  });
 });
