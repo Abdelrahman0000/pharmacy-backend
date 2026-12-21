@@ -27,6 +27,8 @@ const client = prisma as unknown as PrismaService;
 const checkout = new CheckoutService(client, new NotificationsService(client));
 
 const SCHEDULED_MESSAGE = 'Scheduled delivery is not available for online orders yet';
+const SUPER_EXPRESS_MESSAGE =
+  'Super express delivery is not available for online orders yet';
 const DRIVER_MESSAGE = 'No delivery driver is currently available for EXPRESS service';
 
 type Fixture = {
@@ -149,28 +151,28 @@ describe('delivery service consistency', () => {
     expect(await prisma.order.count()).toBe(0);
   });
 
-  it('refuses a super express order when no driver is on duty', async () => {
-    await setDriverOnDuty(false);
+  it('refuses a super express order with its own message', async () => {
+    await setDriverOnDuty(true);
     await putInCart();
 
     await expect(
       checkout.checkout(fixture.customerId, nextKey(), dto('SUPER_EXPRESS')),
-    ).rejects.toThrow(DRIVER_MESSAGE);
+    ).rejects.toThrow(SUPER_EXPRESS_MESSAGE);
 
     expect(await prisma.order.count()).toBe(0);
   });
 
-  it('accepts a super express order when a driver is on duty', async () => {
+  it('accepts an express order when a driver is on duty', async () => {
     await setDriverOnDuty(true);
     await putInCart();
 
     const order = await checkout.checkout(
       fixture.customerId,
       nextKey(),
-      dto('SUPER_EXPRESS'),
+      dto('EXPRESS'),
     );
 
-    expect(order?.service).toBe('SUPER_EXPRESS');
+    expect(order?.service).toBe('EXPRESS');
   });
 
   it('still refuses an express order when no driver is on duty', async () => {
