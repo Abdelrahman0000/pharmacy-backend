@@ -8,6 +8,7 @@ import {
   PERMISSIONS,
   seedBranch,
   seedCustomer,
+  seedCart,
   seedDeliverySetup,
   seedStaff,
   seedStock,
@@ -339,14 +340,28 @@ describe('E2E inventory: FEFO allocation', () => {
     expect(await prisma.orderItemAllocation.count()).toBe(0);
   });
 
-  it('skips a batch that expires inside the safety window', async () => {
+  it('refuses a batch that expires inside the safety window in the cart', async () => {
     const setup = await seedDeliverySetup(prisma, { quantity: 10, expiryInDays: 1 });
 
     await http
       .post('/cart/items')
       .set(bearer(setup.customer.token))
       .send({ branchId: setup.branchId, productId: setup.stock.productId, quantity: 1 })
-      .expect(201);
+      .expect(400);
+
+    expect(await prisma.cartItem.count()).toBe(0);
+  });
+
+  it('skips a batch that expires inside the safety window at checkout', async () => {
+    const setup = await seedDeliverySetup(prisma, { quantity: 10, expiryInDays: 1 });
+
+    await seedCart(
+      prisma,
+      setup.customer.id,
+      setup.branchId,
+      setup.stock.productId,
+      1,
+    );
 
     const checkout = await http
       .post('/checkout')
