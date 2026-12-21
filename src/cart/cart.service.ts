@@ -73,6 +73,12 @@ export class CartService {
               throw new NotFoundException('Active product not found');
             }
 
+            if (product.requiresPrescription) {
+              throw new BadRequestException(
+                'This product requires a prescription and cannot be ordered online yet',
+              );
+            }
+
             if (!branchProduct) {
               throw new BadRequestException(
                 'This product is not available in this branch',

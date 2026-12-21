@@ -464,13 +464,22 @@ export class CheckoutService {
                 isAvailable: true,
                 product: {
                   isActive: true,
-                  requiresPrescription: false,
                 },
               },
               include: {
                 product: true,
               },
             });
+
+            const prescriptionProducts = branchProducts.filter(
+              (branchProduct) => branchProduct.product.requiresPrescription,
+            );
+
+            if (prescriptionProducts.length > 0) {
+              throw new BadRequestException(
+                'Prescription-only products cannot be ordered online yet. Remove them from the cart to continue.',
+              );
+            }
 
             if (branchProducts.length !== cart.items.length) {
               throw new BadRequestException(
