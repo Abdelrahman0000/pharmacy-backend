@@ -285,6 +285,18 @@ export class CheckoutService {
       throw new BadRequestException('Idempotency-Key is too long');
     }
 
+    if (dto.service === DeliveryType.SCHEDULED) {
+      throw new BadRequestException(
+        'Scheduled delivery is not available for online orders yet',
+      );
+    }
+
+    if (dto.service === DeliveryType.SUPER_EXPRESS) {
+      throw new BadRequestException(
+        'Super express delivery is not available for online orders yet',
+      );
+    }
+
     if (
       dto.service !== DeliveryType.STANDARD &&
       dto.service !== DeliveryType.EXPRESS
@@ -464,13 +476,22 @@ export class CheckoutService {
                 isAvailable: true,
                 product: {
                   isActive: true,
-                  requiresPrescription: false,
                 },
               },
               include: {
                 product: true,
               },
             });
+
+            const prescriptionProducts = branchProducts.filter(
+              (branchProduct) => branchProduct.product.requiresPrescription,
+            );
+
+            if (prescriptionProducts.length > 0) {
+              throw new BadRequestException(
+                'Prescription-only products cannot be ordered online yet. Remove them from the cart to continue.',
+              );
+            }
 
             if (branchProducts.length !== cart.items.length) {
               throw new BadRequestException(
