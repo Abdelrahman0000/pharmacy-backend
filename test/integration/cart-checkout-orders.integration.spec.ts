@@ -313,7 +313,7 @@ describe('CheckoutService.checkout', () => {
   it('rejects an unsupported delivery service', async () => {
     await expect(
       checkout.checkout(fixture.customerId, `key-${uniqueSuffix()}`, checkoutDto({ service: 'SCHEDULED' })),
-    ).rejects.toThrow('Only STANDARD and EXPRESS services are currently supported');
+    ).rejects.toThrow('Scheduled delivery is not available for online orders yet');
   });
 
   it('rejects an empty cart', async () => {

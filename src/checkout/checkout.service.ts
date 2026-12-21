@@ -285,6 +285,18 @@ export class CheckoutService {
       throw new BadRequestException('Idempotency-Key is too long');
     }
 
+    if (dto.service === DeliveryType.SCHEDULED) {
+      throw new BadRequestException(
+        'Scheduled delivery is not available for online orders yet',
+      );
+    }
+
+    if (dto.service === DeliveryType.SUPER_EXPRESS) {
+      throw new BadRequestException(
+        'Super express delivery is not available for online orders yet',
+      );
+    }
+
     if (
       dto.service !== DeliveryType.STANDARD &&
       dto.service !== DeliveryType.EXPRESS
