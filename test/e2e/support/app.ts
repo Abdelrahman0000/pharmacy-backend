@@ -2,8 +2,10 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
 import { AppModule } from '../../../src/app.module.js';
+import { Clock } from '../../../src/common/clock.js';
 import { EmailService } from '../../../src/email/email.service.js';
 import { PasswordService } from '../../../src/password/Password.service.js';
+import { cairoClockAt } from '../../integration/support/clock.js';
 
 export type SentEmail =
   | { kind: 'verification'; to: string; token: string }
@@ -82,14 +84,23 @@ export type TestApplication = {
   close: () => Promise<void>;
 };
 
-export async function createTestApplication(): Promise<TestApplication> {
+export type TestApplicationOptions = {
+  now?: () => Date;
+};
+
+export async function createTestApplication(
+  options: TestApplicationOptions = {},
+): Promise<TestApplication> {
   const email = new RecordingEmailAdapter();
+  const clock = { now: options.now ?? cairoClockAt(10, 0).now };
 
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(EmailService)
     .useValue(email)
     .overrideProvider(PasswordService)
     .useValue(email)
+    .overrideProvider(Clock)
+    .useValue(clock)
     .compile();
 
   const app = moduleRef.createNestApplication();

@@ -16,6 +16,7 @@ import {
   Prisma,
 } from '../generated/prisma/client.js';
 
+import { Clock } from '../common/clock.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
@@ -29,6 +30,7 @@ export class CheckoutService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly clock: Clock,
   ) {}
 
   /**
@@ -430,7 +432,7 @@ export class CheckoutService {
               );
             }
 
-            const now = new Date();
+            const now = this.clock.now();
 
             await this.checkBranchAvailability(
               tx,

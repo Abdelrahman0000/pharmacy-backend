@@ -29,6 +29,7 @@ import {
   createZoneRate,
   daysFromNow,
 } from './support/factories.js';
+import { cairoClockAt } from './support/clock.js';
 
 const prisma = createClient();
 const client = prisma as unknown as PrismaService;
@@ -44,7 +45,7 @@ const config = new ConfigService({
 
 const cart = new CartService(client);
 const notifications = new NotificationsService(client);
-const checkout = new CheckoutService(client, notifications);
+const checkout = new CheckoutService(client, notifications, cairoClockAt(10, 0));
 const orders = new OrdersService(client, notifications);
 const delivery = new DeliveryService(
   client,

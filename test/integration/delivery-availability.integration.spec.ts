@@ -28,6 +28,7 @@ import {
   daysFromNow,
   uniqueSuffix,
 } from './support/factories.js';
+import { cairoClockAt } from './support/clock.js';
 
 const prisma = createClient();
 const client = prisma as unknown as PrismaService;
@@ -46,7 +47,7 @@ const delivery = new DeliveryService(
   notifications,
 );
 const cart = new CartService(client);
-const checkout = new CheckoutService(client, notifications);
+const checkout = new CheckoutService(client, notifications, cairoClockAt(10, 0));
 
 const FIXED_NOW = new Date('2026-06-17T09:00:00.000Z');
 
