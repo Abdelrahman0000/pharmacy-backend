@@ -8,6 +8,12 @@ import {
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
+
 import { CreatePurchaseItemDto } from './dto/create-purchase-item.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { Prisma } from '../generated/prisma/client.js';
@@ -255,7 +261,7 @@ export class PurchasesService {
     this.assertBranchAccess(actor, data.branchId);
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     while (attempts < maxAttempts) {
       try {
@@ -346,10 +352,11 @@ export class PurchasesService {
         }
 
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034'
+          isWriteConflictError(error)
         ) {
           attempts++;
+          await waitBeforeRetry(attempts);
+
           continue;
         }
 
@@ -576,7 +583,7 @@ export class PurchasesService {
     }
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     while (attempts < maxAttempts) {
       try {
@@ -690,10 +697,11 @@ export class PurchasesService {
         }
 
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034'
+          isWriteConflictError(error)
         ) {
           attempts++;
+          await waitBeforeRetry(attempts);
+
           continue;
         }
 
@@ -712,7 +720,7 @@ export class PurchasesService {
     this.assertCanAccessPurchases(actor);
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     while (attempts < maxAttempts) {
       try {
@@ -837,10 +845,11 @@ export class PurchasesService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034'
+          isWriteConflictError(error)
         ) {
           attempts++;
+          await waitBeforeRetry(attempts);
+
           continue;
         }
 
@@ -859,7 +868,7 @@ export class PurchasesService {
     this.assertCanAccessPurchases(actor);
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     while (attempts < maxAttempts) {
       try {
@@ -905,10 +914,11 @@ export class PurchasesService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034'
+          isWriteConflictError(error)
         ) {
           attempts++;
+          await waitBeforeRetry(attempts);
+
           continue;
         }
 
