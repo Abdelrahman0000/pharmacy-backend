@@ -28,14 +28,14 @@ A pharmacy chain runs several branches under one brand. The catalogue is shared:
 | Database | PostgreSQL, Prisma 7 with the pg driver adapter |
 | Auth | JWT with Passport, argon2 password hashing |
 | Validation | class-validator, class-transformer |
-| Email | Resend |
+| Email | Brevo transactional email API |
 | Tooling | Vitest, oxlint, Prettier |
 
 ## Requirements
 
 - Node.js 20 or newer
 - PostgreSQL
-- A Resend API key, used for account emails
+- A Brevo API key and a verified sender address, used for account emails
 
 ## Getting started
 
@@ -51,12 +51,14 @@ Create a `.env` file in the project root:
 DATABASE_URL="postgresql://user:password@localhost:5432/pharmacy?schema=public"
 JWT_SECRET="replace-with-a-long-random-string"
 JWT_EXPIRES_IN="1h"
-RESEND_API_KEY="re_xxxxxxxxxxxxxxxx"
-FRONTEND_URL="http://localhost:3000"
+BREVO_API_KEY="xkeysib-xxxxxxxxxxxxxxxx"
+MAIL_FROM="Pharmora <no-reply@example.com>"
+DELIVERY_OTP_SECRET="replace-with-a-long-random-string"
+FRONTEND_URL="http://localhost:5173"
 PORT=3000
 ```
 
-`DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `RESEND_API_KEY` and `FRONTEND_URL` are required. `PORT` is optional and defaults to `3000`.
+`DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `DELIVERY_OTP_SECRET`, `BREVO_API_KEY` and `MAIL_FROM` are required. `FRONTEND_URL` is required in production and is the comma-separated list of origins allowed by CORS. `PORT` is optional and defaults to `3000`. The application validates these at startup and refuses to boot when one is missing. `.env.example` lists the full contract.
 
 Generate the Prisma client, apply the migrations, then start the server:
 

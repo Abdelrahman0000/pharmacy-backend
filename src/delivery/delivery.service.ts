@@ -12,6 +12,8 @@ import {
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import { onlineExpiryCutoff } from '../inventory/availability.js';
+import { isWriteConflictError } from '../prisma/write-conflict.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { CreateDeliveryZoneDto } from './dto/delivery-zone.dto/create-delivery-zone.dto.js';
 import { UpdateDeliveryZoneDto } from './dto/delivery-zone.dto/update-delivery-zone.dto.js';
@@ -81,51 +83,7 @@ export class DeliveryService {
    * driver adapter error (SQLSTATE 40001). Both are retryable.
    */
   private isWriteConflict(error: unknown): boolean {
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
-      return false;
-    }
-
-    if (error.code === 'P2034') {
-      return true;
-    }
-
-    if (error.code !== 'P2010') {
-      return false;
-    }
-
-    const meta = error.meta as Record<string, unknown> | undefined;
-
-    if (!meta) {
-      return false;
-    }
-
-    const kinds: string[] = [];
-    const collect = (value: unknown) => {
-      if (!value || typeof value !== 'object') {
-        return;
-      }
-
-      const kind = (value as { kind?: unknown }).kind;
-
-      if (typeof kind === 'string') {
-        kinds.push(kind);
-      }
-
-      collect((value as { cause?: unknown }).cause);
-    };
-
-    collect(meta.driverAdapterError);
-    collect(meta);
-
-    if (kinds.includes('TransactionWriteConflict')) {
-      return true;
-    }
-
-    try {
-      return JSON.stringify(meta).includes('TransactionWriteConflict');
-    } catch {
-      return false;
-    }
+    return isWriteConflictError(error);
   }
   // start Deliver Area CRUD
   async createZone(dto: CreateDeliveryZoneDto) {
@@ -660,6 +618,17 @@ export class DeliveryService {
     const productIds = [...requestedItems.keys()];
 
     // 3. جلب الفروع التي تخدم منطقة العميل
+    const slowestRate = await this.prisma.branchZoneRate.aggregate({
+      where: {
+        isActive: true,
+        maxMinutes: { not: null },
+        branch: { isActive: true, deliveryEnabled: true },
+      },
+      _max: { maxMinutes: true },
+    });
+
+    const slowestDeliveryMinutes = slowestRate._max.maxMinutes ?? 0;
+
     const branches = await this.prisma.branch.findMany({
       where: {
         isActive: true,
@@ -714,7 +683,7 @@ export class DeliveryService {
                 in: productIds,
               },
               expiryDate: {
-                gt: new Date(),
+                gt: onlineExpiryCutoff(new Date(), slowestDeliveryMinutes),
               },
             },
           },

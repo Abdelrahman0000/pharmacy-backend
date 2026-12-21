@@ -8,6 +8,12 @@ import {
 import { fromZonedTime } from 'date-fns-tz';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  writeConflictExhausted,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
 import { Prisma, StockMovementType } from '../generated/prisma/client.js';
 
 import { StockInDto } from './dto/stock-in.dto.js';
@@ -90,7 +96,7 @@ export class InventoryService {
   }
 
   async stockIn(data: StockInDto) {
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -101,12 +107,14 @@ export class InventoryService {
           },
         );
       } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
-          attempt < maxAttempts
-        ) {
-          continue;
+        if (isWriteConflictError(error)) {
+          if (attempt < maxAttempts) {
+            await waitBeforeRetry(attempt);
+
+            continue;
+          }
+
+          throw writeConflictExhausted();
         }
 
         throw error;
@@ -115,7 +123,7 @@ export class InventoryService {
   }
 
   async stockOut(data: StockOutDto) {
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -126,12 +134,14 @@ export class InventoryService {
           },
         );
       } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
-          attempt < maxAttempts
-        ) {
-          continue;
+        if (isWriteConflictError(error)) {
+          if (attempt < maxAttempts) {
+            await waitBeforeRetry(attempt);
+
+            continue;
+          }
+
+          throw writeConflictExhausted();
         }
 
         throw error;
@@ -203,26 +213,17 @@ export class InventoryService {
   ) {
     this.validatePositiveQuantity(quantity);
 
-    const inventory = await tx.inventory.upsert({
-      where: {
-        branchId_batchId: {
-          branchId,
-          batchId,
-        },
-      },
-      create: {
-        branchId,
-        batchId,
-        quantity,
-      },
-      update: {
-        quantity: {
-          increment: quantity,
-        },
-      },
-    });
+    const [incremented] = await tx.$queryRaw<{ id: number }[]>`
+      INSERT INTO "Inventory" ("branchId", "batchId", "quantity")
+      VALUES (${branchId}, ${batchId}, ${quantity})
+      ON CONFLICT ("branchId", "batchId")
+      DO UPDATE SET "quantity" = "Inventory"."quantity" + EXCLUDED."quantity"
+      RETURNING "id";
+    `;
 
-    return inventory;
+    return tx.inventory.findUniqueOrThrow({
+      where: { id: incremented.id },
+    });
   }
 
   async stockTransfer(
@@ -239,7 +240,7 @@ export class InventoryService {
       );
     }
 
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -264,15 +265,6 @@ export class InventoryService {
               quantity,
             );
 
-            const destinationBefore = await tx.inventory.findUnique({
-              where: {
-                branchId_batchId: {
-                  branchId: destinationBranchId,
-                  batchId,
-                },
-              },
-            });
-
             const addToInventory = await this.addQuantityToInventory(
               tx,
               batchId,
@@ -295,7 +287,7 @@ export class InventoryService {
                 inventoryId: addToInventory.id,
                 type: StockMovementType.TRANSFER_IN,
                 quantity,
-                quantityBefore: destinationBefore?.quantity ?? 0,
+                quantityBefore: addToInventory.quantity - quantity,
                 quantityAfter: addToInventory.quantity,
               },
             });
@@ -312,12 +304,14 @@ export class InventoryService {
           },
         );
       } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
-          attempt < maxAttempts
-        ) {
-          continue;
+        if (isWriteConflictError(error)) {
+          if (attempt < maxAttempts) {
+            await waitBeforeRetry(attempt);
+
+            continue;
+          }
+
+          throw writeConflictExhausted();
         }
 
         throw error;
@@ -440,37 +434,26 @@ export class InventoryService {
 
     await this.checkIfBranchIdAndBatchIdExist(tx, branchId, batchId);
 
-    const beforeQuantity = await this.checkExistingInventoryQuantity(
-      tx,
-      branchId,
-      batchId,
-    );
+    const [incremented] = await tx.$queryRaw<
+      { id: number; quantity: number }[]
+    >`
+      INSERT INTO "Inventory" ("branchId", "batchId", "quantity")
+      VALUES (${branchId}, ${batchId}, ${quantity})
+      ON CONFLICT ("branchId", "batchId")
+      DO UPDATE SET "quantity" = "Inventory"."quantity" + EXCLUDED."quantity"
+      RETURNING "id", "quantity";
+    `;
 
-    const inventory = await tx.inventory.upsert({
-      where: {
-        branchId_batchId: {
-          branchId,
-          batchId,
-        },
-      },
-      create: {
-        branchId,
-        batchId,
-        quantity,
-      },
-      update: {
-        quantity: {
-          increment: quantity,
-        },
-      },
+    const inventory = await tx.inventory.findUniqueOrThrow({
+      where: { id: incremented.id },
     });
 
     const movement = await tx.stockMovement.create({
       data: {
         inventoryId: inventory.id,
         type: StockMovementType.STOCK_IN,
-        quantityBefore: beforeQuantity,
-        quantityAfter: inventory.quantity,
+        quantityBefore: incremented.quantity - quantity,
+        quantityAfter: incremented.quantity,
         quantity,
       },
     });
