@@ -8,6 +8,8 @@ import { securityHeaders } from './config/security-headers.js';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
+  app.set('trust proxy', 1);
+
   app.disable('x-powered-by');
   app.use(
     securityHeaders({ production: process.env.NODE_ENV === 'production' }),
