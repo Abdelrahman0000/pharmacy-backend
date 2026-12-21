@@ -439,7 +439,16 @@ export class CheckoutService {
               branchZoneRate.maxMinutes,
             );
 
-            if (dto.service === DeliveryType.EXPRESS) {
+            if (dto.service === DeliveryType.SCHEDULED) {
+              throw new BadRequestException(
+                'Scheduled delivery is not available for online orders yet',
+              );
+            }
+
+            if (
+              dto.service === DeliveryType.EXPRESS ||
+              dto.service === DeliveryType.SUPER_EXPRESS
+            ) {
               const availableDrivers = await this.countAvailableDrivers(
                 tx,
                 branch.id,
