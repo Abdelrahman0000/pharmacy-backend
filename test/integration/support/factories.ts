@@ -103,6 +103,10 @@ export async function createProduct(
     barcode: string | null;
     isActive: boolean;
     requiresPrescription: boolean;
+    activeIngredient: string;
+    dosageForm: string;
+    manufacturer: string;
+    strength: string;
   }> = {},
 ) {
   const suffix = uniqueSuffix();
@@ -110,14 +114,51 @@ export async function createProduct(
   return prisma.product.create({
     data: {
       name: overrides.name ?? `Product ${suffix}`,
-      activeIngredient: 'Paracetamol',
+      activeIngredient: overrides.activeIngredient ?? 'Paracetamol',
       barcode: overrides.barcode === undefined ? `BC-${suffix}` : overrides.barcode,
-      dosageForm: 'Tablet',
-      manufacturer: 'Acme',
-      strength: '500mg',
+      dosageForm: overrides.dosageForm ?? 'Tablet',
+      manufacturer: overrides.manufacturer ?? 'Acme',
+      strength: overrides.strength ?? '500mg',
       isActive: overrides.isActive ?? true,
       requiresPrescription: overrides.requiresPrescription ?? false,
     },
+  });
+}
+
+export async function createCategory(
+  prisma: PrismaClient,
+  overrides: Partial<{
+    key: string;
+    nameAr: string;
+    nameEn: string;
+    sortOrder: number;
+    isActive: boolean;
+  }> = {},
+) {
+  const suffix = uniqueSuffix();
+
+  return prisma.category.create({
+    data: {
+      key: overrides.key ?? `category-${suffix}`,
+      nameAr: overrides.nameAr ?? `قسم ${suffix}`,
+      nameEn: overrides.nameEn ?? `Category ${suffix}`,
+      sortOrder: overrides.sortOrder ?? 0,
+      isActive: overrides.isActive ?? true,
+    },
+  });
+}
+
+export async function linkCategories(
+  prisma: PrismaClient,
+  productId: number,
+  categoryIds: number[],
+) {
+  if (categoryIds.length === 0) {
+    return;
+  }
+
+  await prisma.productCategory.createMany({
+    data: categoryIds.map((categoryId) => ({ productId, categoryId })),
   });
 }
 

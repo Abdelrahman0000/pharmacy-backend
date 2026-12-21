@@ -4,6 +4,7 @@ import { BatchesController } from '../batches/batches.controller.js';
 import { BranchProductsController } from '../branch-products/branch-products.controller.js';
 import { BranchesController } from '../branches/branches.controller.js';
 import { CartController } from '../cart/cart.controller.js';
+import { CategoriesController } from '../categories/categories.controller.js';
 import { CheckoutController } from '../checkout/checkout.controller.js';
 import { DeliveryController } from '../delivery/delivery.controller.js';
 import { InventoryController } from '../inventory/inventory.controller.js';
@@ -48,6 +49,7 @@ function handlersOf(controller: ControllerClass): HandlerInfo[] {
 const expectedPermissions: [ControllerClass, string[]][] = [
   [BatchesController, ['MANAGE_BATCHES', 'VIEW_BATCHES']],
   [BranchProductsController, ['MANAGE_BRANCH_PRODUCTS']],
+  [CategoriesController, ['MANAGE_PRODUCTS', 'VIEW_ALL_PRODUCTS']],
   [BranchesController, ['MANAGE_BRANCHES']],
   [DeliveryController, ['MANAGE_BRANCHES', 'MANAGE_DELIVERY', 'PROCESS_DELIVERY_RETURNS']],
   [
@@ -149,6 +151,15 @@ describe('Controller permission wiring', () => {
 
   it('leaves only the deliberately public product routes unguarded', () => {
     const publicRoutes = handlersOf(ProductsController)
+      .filter((handler) => handler.guards.length === 0)
+      .map((handler) => handler.name)
+      .sort();
+
+    expect(publicRoutes).toEqual(['filter', 'findAll', 'findOne']);
+  });
+
+  it('leaves only the deliberately public category routes unguarded', () => {
+    const publicRoutes = handlersOf(CategoriesController)
       .filter((handler) => handler.guards.length === 0)
       .map((handler) => handler.name)
       .sort();

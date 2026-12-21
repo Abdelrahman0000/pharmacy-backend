@@ -1,5 +1,7 @@
 import {
+  IsArray,
   IsBoolean,
+  IsInt,
   IsOptional,
   IsString,
   IsNotEmpty,
@@ -60,4 +62,9 @@ imageUrl?: string;
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  categoryIds?: number[];
 }
