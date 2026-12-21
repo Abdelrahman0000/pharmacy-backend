@@ -95,6 +95,184 @@ src/
   password/            password reset emails
 ```
 
+## API surface
+
+Routes have no global prefix. Authentication is a bearer JWT unless the route is listed as public.
+
+### Public catalogue
+
+| Method | Path |
+| --- | --- |
+| GET | `/branch-products` |
+| POST | `/branch-products` |
+| DELETE | `/branch-products/:id` |
+| GET | `/branch-products/:id` |
+| PUT | `/branch-products/:id` |
+| GET | `/branch-products/manage` |
+| GET | `/branches` |
+| POST | `/branches` |
+| DELETE | `/branches/:id` |
+| GET | `/branches/:id` |
+| PUT | `/branches/:id` |
+| PATCH | `/branches/:id/activate` |
+| GET | `/branches/inactive` |
+| GET | `/categories` |
+| POST | `/categories` |
+| DELETE | `/categories/:id` |
+| PUT | `/categories/:id` |
+| PATCH | `/categories/:id/activate` |
+| GET | `/categories/:key` |
+| GET | `/categories/manage` |
+| GET | `/delivery/branch-zone-rates` |
+| POST | `/delivery/branch-zone-rates` |
+| PATCH | `/delivery/branch-zone-rates/:id` |
+| GET | `/delivery/zones` |
+| POST | `/delivery/zones` |
+| GET | `/delivery/zones/:id` |
+| PATCH | `/delivery/zones/:id` |
+| PATCH | `/delivery/zones/:id/activate` |
+| PATCH | `/delivery/zones/:id/deactivate` |
+| GET | `/products` |
+| POST | `/products` |
+| DELETE | `/products/:id` |
+| GET | `/products/:id` |
+| PUT | `/products/:id` |
+| PATCH | `/products/:id/activate` |
+| GET | `/products/all` |
+| GET | `/products/filter` |
+| GET | `/products/manage/:id` |
+
+### Account
+
+| Method | Path |
+| --- | --- |
+| POST | `/auth/forgot-password` |
+| POST | `/auth/login` |
+| POST | `/auth/register` |
+| POST | `/auth/reset-password` |
+| POST | `/auth/verify-email` |
+| GET | `/users` |
+| GET | `/users/:id` |
+| GET | `/users/me` |
+
+### Customer ordering
+
+| Method | Path |
+| --- | --- |
+| DELETE | `/cart` |
+| GET | `/cart` |
+| POST | `/cart/items` |
+| DELETE | `/cart/items/:id` |
+| PATCH | `/cart/items/:id` |
+| POST | `/checkout` |
+| GET | `/delivery/addresses` |
+| POST | `/delivery/addresses` |
+| DELETE | `/delivery/addresses/:id` |
+| PATCH | `/delivery/addresses/:id` |
+| GET | `/notifications` |
+| PATCH | `/notifications/:id/read` |
+| PATCH | `/notifications/read-all` |
+| GET | `/notifications/unread-count` |
+| GET | `/orders/mine` |
+| GET | `/orders/mine/:id` |
+
+### Branch operations
+
+| Method | Path |
+| --- | --- |
+| GET | `/batches` |
+| GET | `/batches/:id` |
+| PUT | `/batches/:id` |
+| GET | `/inventory/movements` |
+| GET | `/inventory/requests` |
+| POST | `/inventory/requests/:id/approve` |
+| POST | `/inventory/requests/:id/reject` |
+| POST | `/inventory/stock-in` |
+| POST | `/inventory/stock-out` |
+| POST | `/inventory/transfer` |
+| GET | `/orders` |
+| GET | `/orders/:id` |
+| PATCH | `/orders/:id/prepare` |
+| PATCH | `/orders/:id/ready` |
+| GET | `/orders/mine` |
+| GET | `/orders/mine/:id` |
+| GET | `/purchases` |
+| POST | `/purchases` |
+| DELETE | `/purchases/:id` |
+| GET | `/purchases/:id` |
+| PUT | `/purchases/:id` |
+| POST | `/purchases/:id/approve` |
+| GET | `/sales` |
+| POST | `/sales` |
+| GET | `/sales/:id` |
+| PATCH | `/sales/:id/cancel` |
+| GET | `/sales/returns` |
+| POST | `/sales/returns` |
+| GET | `/sales/returns/:id` |
+| GET | `/suppliers` |
+| POST | `/suppliers` |
+| DELETE | `/suppliers/:id` |
+| GET | `/suppliers/:id` |
+| PATCH | `/suppliers/:id` |
+
+### Delivery operations
+
+| Method | Path |
+| --- | --- |
+| POST | `/delivery/branches/recommendations` |
+| PATCH | `/delivery/orders/:orderId/collect-cash` |
+| PATCH | `/delivery/orders/:orderId/confirm` |
+| PATCH | `/delivery/orders/:orderId/fail` |
+| PATCH | `/delivery/orders/:orderId/inspect-return` |
+| PATCH | `/delivery/orders/:orderId/receive-return` |
+| PATCH | `/delivery/orders/:orderId/resend-otp` |
+| POST | `/delivery/trips` |
+| PATCH | `/delivery/trips/:id/complete` |
+| PATCH | `/delivery/trips/:id/return` |
+| PATCH | `/delivery/trips/:id/start` |
+
+### Staff management
+
+| Method | Path |
+| --- | --- |
+| GET | `/branch-managers` |
+| POST | `/branch-managers` |
+| DELETE | `/branch-managers/:id` |
+| GET | `/branch-managers/:id` |
+| PATCH | `/branch-managers/:id` |
+| GET | `/employees` |
+| POST | `/employees` |
+| DELETE | `/employees/:id` |
+| GET | `/employees/:id` |
+| PATCH | `/employees/:id` |
+
+### Other
+
+| Method | Path |
+| --- | --- |
+| GET | `/` |
+## Authentication, roles and branch access
+
+Accounts are created by registration only; staff endpoints assign a role to an existing verified account and never create one. Passwords are hashed with argon2. Sign-in requires a verified email address, returns a JWT, and every request re-reads the user and role so a deactivated user or role loses access immediately.
+
+Roles are rows, not an enum: `CUSTOMER`, `EMPLOYEE`, `BRANCH_MANAGER`, `MULTI_BRANCH_MANAGER` and `COMPANY_OWNER`. Permissions are rows too, linked to roles through `RolePermission`, and a route declares the permission codes it needs. Both the role and the permission have to be active.
+
+Branch access comes from `UserBranch` rows, not from the token: a manager reads only the branches they are assigned to, and `COMPANY_OWNER` is the only role that reads across every branch without an assignment.
+
+## Delivery and orders
+
+- One order belongs to one branch. An order is never split across branches.
+- Supported delivery services today are `STANDARD` and `EXPRESS`; `SCHEDULED` and `SUPER_EXPRESS` are refused with an explicit message because their rules (a chosen window with capacity, an individual trip) are not implemented.
+- Cash on delivery is the only payment method.
+- Stock is reserved at checkout inside a serializable transaction with bounded retries. Allocation follows FEFO (nearest expiry first) and skips batches inside the 30-day minimum shelf-life window.
+- `STANDARD` deliveries may be grouped into a trip; `EXPRESS` uses an individual trip and needs an available driver on duty.
+- Delivery confirmation uses an HMAC-based OTP that the customer receives by email. There is deliberately no expiry deadline on it.
+- Cancelling an order releases its reservations; a returned delivery is inspected and the stock is restored through the same movement log.
+
+## Deployment
+
+The environment contract, migration steps and post-deploy checks are in [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ## Scripts
 
 | Script | What it does |
