@@ -17,13 +17,13 @@ import {
 } from '../generated/prisma/client.js';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import { onlineExpiryCutoff } from '../inventory/availability.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
 
 @Injectable()
 export class CheckoutService {
   private readonly maxAttempts = 3;
-  private readonly minShelfLifeDays = 30;
   private readonly lastOrderBeforeCloseMin = 30;
 
   constructor(
@@ -506,10 +506,9 @@ export class CheckoutService {
               now.getTime() + branchZoneRate.maxMinutes * 60_000,
             );
 
-            const minimumExpiryDate = new Date(estimatedDeliveryAt);
-
-            minimumExpiryDate.setDate(
-              minimumExpiryDate.getDate() + this.minShelfLifeDays,
+            const minimumExpiryDate = onlineExpiryCutoff(
+              now,
+              branchZoneRate.maxMinutes,
             );
 
             const prepareFromAt = now;
