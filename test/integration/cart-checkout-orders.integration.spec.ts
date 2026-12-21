@@ -405,7 +405,9 @@ describe('CheckoutService.checkout', () => {
 
     await expect(
       checkout.checkout(fixture.customerId, `key-${uniqueSuffix()}`, checkoutDto()),
-    ).rejects.toThrow('One or more cart products are no longer available for online ordering');
+    ).rejects.toThrow(
+      'Prescription-only products cannot be ordered online yet. Remove them from the cart to continue.',
+    );
   });
 
   it('rejects checkout when the remaining stock is reserved by another order', async () => {
