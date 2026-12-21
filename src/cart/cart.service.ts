@@ -7,6 +7,12 @@ import {
 
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
+
 
 import { AddCartItemDto } from './dto/add-cart-item.dto.js';
 import { UpdateCartItemDto } from './dto/update-cart-item.dto.js';
@@ -36,7 +42,7 @@ export class CartService {
   }
 
   async addItem(userId: number, dto: AddCartItemDto) {
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -173,10 +179,11 @@ export class CartService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          isWriteConflictError(error) &&
           attempt < maxAttempts
         ) {
+          await waitBeforeRetry(attempt);
+
           continue;
         }
 

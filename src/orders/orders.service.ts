@@ -8,6 +8,13 @@ import {
 
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  writeConflictExhausted,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
+
+import {
   AllocationStatus,
   DeliveryStatus,
   OrderEventType,
@@ -104,18 +111,20 @@ export class OrdersService {
   private async runTransaction<T>(
     callback: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= WRITE_CONFLICT_ATTEMPTS; attempt++) {
       try {
         return await this.prisma.$transaction(callback, {
           isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         });
       } catch (error) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
-          attempt < 3
-        ) {
-          continue;
+        if (isWriteConflictError(error)) {
+          if (attempt < WRITE_CONFLICT_ATTEMPTS) {
+            await waitBeforeRetry(attempt);
+
+            continue;
+          }
+
+          throw writeConflictExhausted();
         }
 
         throw error;
