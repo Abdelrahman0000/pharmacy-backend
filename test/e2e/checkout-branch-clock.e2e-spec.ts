@@ -37,6 +37,7 @@ async function placeCheckout(now: () => Date) {
     return await http
       .post('/checkout')
       .set(bearer(setup.customer.token))
+      .set('idempotency-key', `clock-${Date.now()}-${Math.random()}`)
       .send({
         addressId: setup.customer.addressId,
         service: 'STANDARD',

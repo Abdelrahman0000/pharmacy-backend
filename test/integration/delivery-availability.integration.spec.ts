@@ -9,6 +9,7 @@ import { InventoryService } from '../../src/inventory/inventory.service.js';
 import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import type { EmailService } from '../../src/email/email.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
+import { Clock } from '../../src/common/clock.js';
 import { createClient, truncateAll } from './support/database.js';
 import {
   assignBranch,
@@ -28,7 +29,6 @@ import {
   daysFromNow,
   uniqueSuffix,
 } from './support/factories.js';
-import { cairoClockAt } from './support/clock.js';
 
 const prisma = createClient();
 const client = prisma as unknown as PrismaService;
@@ -47,7 +47,7 @@ const delivery = new DeliveryService(
   notifications,
 );
 const cart = new CartService(client);
-const checkout = new CheckoutService(client, notifications, cairoClockAt(10, 0));
+const checkout = new CheckoutService(client, notifications, new Clock());
 
 const FIXED_NOW = new Date('2026-06-17T09:00:00.000Z');
 
