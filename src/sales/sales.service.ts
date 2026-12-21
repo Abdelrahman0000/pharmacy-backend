@@ -8,6 +8,12 @@ import {
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
+
 import { Prisma } from '../generated/prisma/client.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 
@@ -336,7 +342,7 @@ export class SalesService {
     this.assertBranchAccess(actor, data.branchId);
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     while (attempts < maxAttempts) {
       try {
@@ -465,10 +471,11 @@ export class SalesService {
         }
 
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034'
+          isWriteConflictError(error)
         ) {
           attempts++;
+          await waitBeforeRetry(attempts);
+
           continue;
         }
 
@@ -622,7 +629,7 @@ export class SalesService {
     }
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     while (attempts < maxAttempts) {
       try {
@@ -752,10 +759,11 @@ export class SalesService {
         }
 
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034'
+          isWriteConflictError(error)
         ) {
           attempts++;
+          await waitBeforeRetry(attempts);
+
           continue;
         }
 
@@ -1024,7 +1032,7 @@ export class SalesService {
 
   async cancelSale(userId: number, id: number) {
     const actor = await this.getActor(userId);
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -1117,14 +1125,15 @@ export class SalesService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034'
+          isWriteConflictError(error)
         ) {
           if (attempt === maxAttempts) {
             throw new ServiceUnavailableException(
               'Sale cancellation failed due to concurrent operations. Please try again.',
             );
           }
+
+          await waitBeforeRetry(attempt);
 
           continue;
         }

@@ -18,12 +18,18 @@ import {
 
 import { Clock } from '../common/clock.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { onlineExpiryCutoff } from '../inventory/availability.js';
+import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
 
 @Injectable()
 export class CheckoutService {
-  private readonly maxAttempts = 3;
+  private readonly maxAttempts = WRITE_CONFLICT_ATTEMPTS;
   private readonly minShelfLifeDays = 30;
   private readonly lastOrderBeforeCloseMin = 30;
 
@@ -32,59 +38,6 @@ export class CheckoutService {
     private readonly notificationsService: NotificationsService,
     private readonly clock: Clock,
   ) {}
-
-  /**
-   * Postgres serialization failures arrive as P2034, and Prisma 7 with the pg
-   * adapter also reports them as P2010 carrying a TransactionWriteConflict
-   * driver adapter error (SQLSTATE 40001). Both are retryable.
-   */
-  private isWriteConflict(error: unknown): boolean {
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
-      return false;
-    }
-
-    if (error.code === 'P2034') {
-      return true;
-    }
-
-    if (error.code !== 'P2010') {
-      return false;
-    }
-
-    const meta = error.meta as Record<string, unknown> | undefined;
-
-    if (!meta) {
-      return false;
-    }
-
-    const kinds: string[] = [];
-    const collect = (value: unknown) => {
-      if (!value || typeof value !== 'object') {
-        return;
-      }
-
-      const kind = (value as { kind?: unknown }).kind;
-
-      if (typeof kind === 'string') {
-        kinds.push(kind);
-      }
-
-      collect((value as { cause?: unknown }).cause);
-    };
-
-    collect(meta.driverAdapterError);
-    collect(meta);
-
-    if (kinds.includes('TransactionWriteConflict')) {
-      return true;
-    }
-
-    try {
-      return JSON.stringify(meta).includes('TransactionWriteConflict');
-    } catch {
-      return false;
-    }
-  }
 
   private createDtoHash(dto: CheckoutDto) {
     const request = {
@@ -529,10 +482,9 @@ export class CheckoutService {
               now.getTime() + branchZoneRate.maxMinutes * 60_000,
             );
 
-            const minimumExpiryDate = new Date(estimatedDeliveryAt);
-
-            minimumExpiryDate.setDate(
-              minimumExpiryDate.getDate() + this.minShelfLifeDays,
+            const minimumExpiryDate = onlineExpiryCutoff(
+              now,
+              branchZoneRate.maxMinutes,
             );
 
             const prepareFromAt = now;
@@ -740,9 +692,11 @@ export class CheckoutService {
         );
       } catch (error) {
         if (
-          this.isWriteConflict(error) &&
+          isWriteConflictError(error) &&
           attempt < this.maxAttempts
         ) {
+          await waitBeforeRetry(attempt);
+
           continue;
         }
 
