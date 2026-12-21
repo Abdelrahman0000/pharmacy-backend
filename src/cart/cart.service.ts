@@ -7,6 +7,15 @@ import {
 
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  onlineExpiryCutoff,
+  sumAvailableQuantity,
+} from '../inventory/availability.js';
+import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
 
 import { AddCartItemDto } from './dto/add-cart-item.dto.js';
 import { UpdateCartItemDto } from './dto/update-cart-item.dto.js';
@@ -14,6 +23,27 @@ import { UpdateCartItemDto } from './dto/update-cart-item.dto.js';
 @Injectable()
 export class CartService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * The cart cannot know which delivery service the customer will pick, so it
+   * assumes the branch's slowest configured window. That keeps the cart from
+   * accepting stock the checkout would refuse.
+   */
+  private async maxDeliveryMinutes(
+    client: PrismaService | Prisma.TransactionClient,
+    branchId: number,
+  ): Promise<number> {
+    const slowest = await client.branchZoneRate.aggregate({
+      where: {
+        branchId,
+        isActive: true,
+        maxMinutes: { not: null },
+      },
+      _max: { maxMinutes: true },
+    });
+
+    return slowest._max.maxMinutes ?? 0;
+  }
 
   async findMyCart(userId: number) {
     return this.prisma.cart.findUnique({
@@ -36,7 +66,7 @@ export class CartService {
   }
 
   async addItem(userId: number, dto: AddCartItemDto) {
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -71,6 +101,12 @@ export class CartService {
 
             if (!product) {
               throw new NotFoundException('Active product not found');
+            }
+
+            if (product.requiresPrescription) {
+              throw new BadRequestException(
+                'This product requires a prescription and cannot be ordered online yet',
+              );
             }
 
             if (!branchProduct) {
@@ -126,7 +162,12 @@ export class CartService {
                 quantity: { gt: 0 },
                 batch: {
                   productId: dto.productId,
-                  expiryDate: { gt: new Date() },
+                  expiryDate: {
+                    gt: onlineExpiryCutoff(
+                      new Date(),
+                      await this.maxDeliveryMinutes(tx, dto.branchId),
+                    ),
+                  },
                 },
               },
               select: {
@@ -135,11 +176,7 @@ export class CartService {
               },
             });
 
-            const availableQuantity = inventory.reduce(
-              (total, item) =>
-                total + Math.max(item.quantity - item.reservedQuantity, 0),
-              0,
-            );
+            const availableQuantity = sumAvailableQuantity(inventory);
 
             if (requestedQuantity > availableQuantity) {
               throw new BadRequestException(
@@ -173,10 +210,11 @@ export class CartService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          isWriteConflictError(error) &&
           attempt < maxAttempts
         ) {
+          await waitBeforeRetry(attempt);
+
           continue;
         }
 
@@ -250,7 +288,12 @@ export class CartService {
         quantity: { gt: 0 },
         batch: {
           productId: item.productId,
-          expiryDate: { gt: new Date() },
+          expiryDate: {
+            gt: onlineExpiryCutoff(
+              new Date(),
+              await this.maxDeliveryMinutes(this.prisma, item.cart.branchId),
+            ),
+          },
         },
       },
       select: {
@@ -259,11 +302,7 @@ export class CartService {
       },
     });
 
-    const availableQuantity = inventory.reduce(
-      (total, stock) =>
-        total + Math.max(stock.quantity - stock.reservedQuantity, 0),
-      0,
-    );
+    const availableQuantity = sumAvailableQuantity(inventory);
 
     if (dto.quantity > availableQuantity) {
       throw new BadRequestException(

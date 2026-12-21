@@ -110,7 +110,7 @@ jobs:
   # it. The count is deliberately not pinned here; it drifts as specs are added.
   #
   # It needs no repository secrets. test/integration/support/setup.ts supplies
-  # inert defaults for JWT_SECRET, RESEND_API_KEY, DELIVERY_OTP_SECRET and
+  # inert defaults for JWT_SECRET, BREVO_API_KEY, MAIL_FROM, DELIVERY_OTP_SECRET and
   # FRONTEND_URL, and no integration test performs a network call (the only
   # HTTP registration cases are validation failures, and the specs that send
   # mail stub EmailService).
