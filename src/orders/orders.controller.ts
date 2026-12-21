@@ -12,6 +12,7 @@ import { Request } from 'express';
 
 import { OrdersService } from './orders.service.js';
 import { FindOrdersDto } from './dto/find-orders.dto.js';
+import { FindMyOrdersDto } from './dto/find-my-orders.dto.js';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
@@ -32,6 +33,19 @@ export class OrdersController {
   @Permissions('VIEW_ORDERS')
   findAll(@Req() req: AuthenticatedRequest, @Query() dto: FindOrdersDto) {
     return this.ordersService.findAll(req.user.userId, dto);
+  }
+
+  @Get('mine')
+  findMine(@Req() req: AuthenticatedRequest, @Query() dto: FindMyOrdersDto) {
+    return this.ordersService.findMine(req.user.userId, dto);
+  }
+
+  @Get('mine/:id')
+  findMineById(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.ordersService.findMineById(req.user.userId, id);
   }
 
   @Get(':id')

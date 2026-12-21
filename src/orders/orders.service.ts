@@ -15,6 +15,7 @@ import {
   Prisma,
 } from '../generated/prisma/client.js';
 import { FindOrdersDto } from './dto/find-orders.dto.js';
+import { FindMyOrdersDto } from './dto/find-my-orders.dto.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 
 type Actor = {
@@ -191,6 +192,125 @@ export class OrdersService {
         totalPages: Math.ceil(total / dto.limit),
       },
     };
+  }
+
+  async findMine(userId: number, dto: FindMyOrdersDto) {
+    const where: Prisma.OrderWhereInput = {
+      userId,
+      ...(dto.status && { status: dto.status }),
+    };
+
+    const skip = (dto.page - 1) * dto.limit;
+
+    const [orders, total] = await this.prisma.$transaction([
+      this.prisma.order.findMany({
+        where,
+        select: {
+          id: true,
+          orderNumber: true,
+          status: true,
+          service: true,
+          paymentStatus: true,
+          subtotal: true,
+          deliveryFee: true,
+          totalAmount: true,
+          recipientName: true,
+          recipientPhone: true,
+          addressSnapshot: true,
+          estimatedMinMinutes: true,
+          estimatedMaxMinutes: true,
+          customerNotes: true,
+          placedAt: true,
+          prepareByAt: true,
+          branch: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          _count: {
+            select: {
+              items: true,
+            },
+          },
+        },
+        skip,
+        take: dto.limit,
+        orderBy: [{ placedAt: 'desc' }, { id: 'desc' }],
+      }),
+
+      this.prisma.order.count({ where }),
+    ]);
+
+    return {
+      data: orders,
+      meta: {
+        total,
+        page: dto.page,
+        limit: dto.limit,
+        totalPages: Math.ceil(total / dto.limit),
+      },
+    };
+  }
+
+  async findMineById(userId: number, orderId: number) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        id: orderId,
+        userId,
+      },
+      include: {
+        branch: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+          },
+        },
+        items: {
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                barcode: true,
+              },
+            },
+          },
+        },
+        delivery: {
+          select: {
+            id: true,
+            status: true,
+            pickedUpAt: true,
+            completedAt: true,
+            confirmedAt: true,
+            cashCollectedAmount: true,
+            cashCollectedAt: true,
+            failureReason: true,
+            failedAt: true,
+            returnedAt: true,
+          },
+        },
+        events: {
+          select: {
+            id: true,
+            type: true,
+            createdAt: true,
+            reason: true,
+          },
+          orderBy: {
+            createdAt: 'asc',
+          },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    return order;
   }
 
   async findOne(userId: number, orderId: number) {
