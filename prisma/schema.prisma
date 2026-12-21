@@ -145,6 +145,23 @@ enum OrderCancellationReason {
 // Products, branches, stock
 // =========================
 
+model Category {
+  id          Int               @id @default(autoincrement())
+  key         String            @unique
+  nameAr      String
+  nameEn      String
+  description String?
+  imageUrl    String?
+  sortOrder   Int               @default(0)
+  isActive    Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  products    ProductCategory[]
+
+  @@index([isActive, sortOrder])
+}
+
 model Product {
   id                   Int             @id @default(autoincrement())
   name                 String
@@ -159,6 +176,7 @@ model Product {
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
 
+  categories           ProductCategory[]
   batches              Batch[]
   branches             BranchProduct[]
   purchaseItems        PurchaseItem[]
@@ -166,6 +184,18 @@ model Product {
   stockRequests        StockRequest[]
   cartItems            CartItem[]
   orderItems           OrderItem[]
+}
+
+model ProductCategory {
+  productId  Int
+  categoryId Int
+  createdAt  DateTime @default(now())
+
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([productId, categoryId])
+  @@index([categoryId])
 }
 
 model Branch {

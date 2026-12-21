@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { ProductsModule } from './products/products.module.js';
+import { CategoriesModule } from './categories/categories.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { BranchesModule } from './branches/branches.module.js';
 import { BranchProductsModule } from './branch-products/branch-products.module.js';
@@ -28,6 +29,7 @@ import { StaffModule } from './staff/staff.module.js';
     }),
     PrismaModule,
     ProductsModule,
+    CategoriesModule,
     BranchesModule,
     BranchProductsModule,
     BatchesModule,
