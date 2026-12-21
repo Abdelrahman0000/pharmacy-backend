@@ -17,12 +17,12 @@ import {
 } from '../generated/prisma/client.js';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import { onlineExpiryCutoff } from '../inventory/availability.js';
 import {
   isWriteConflictError,
   waitBeforeRetry,
   WRITE_CONFLICT_ATTEMPTS,
 } from '../prisma/write-conflict.js';
-
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { CheckoutDto } from './dto/checkout.dto.js';
 
@@ -480,10 +480,9 @@ export class CheckoutService {
               now.getTime() + branchZoneRate.maxMinutes * 60_000,
             );
 
-            const minimumExpiryDate = new Date(estimatedDeliveryAt);
-
-            minimumExpiryDate.setDate(
-              minimumExpiryDate.getDate() + this.minShelfLifeDays,
+            const minimumExpiryDate = onlineExpiryCutoff(
+              now,
+              branchZoneRate.maxMinutes,
             );
 
             const prepareFromAt = now;

@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import { onlineExpiryCutoff } from '../inventory/availability.js';
 import { isWriteConflictError } from '../prisma/write-conflict.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { CreateDeliveryZoneDto } from './dto/delivery-zone.dto/create-delivery-zone.dto.js';
@@ -617,6 +618,17 @@ export class DeliveryService {
     const productIds = [...requestedItems.keys()];
 
     // 3. جلب الفروع التي تخدم منطقة العميل
+    const slowestRate = await this.prisma.branchZoneRate.aggregate({
+      where: {
+        isActive: true,
+        maxMinutes: { not: null },
+        branch: { isActive: true, deliveryEnabled: true },
+      },
+      _max: { maxMinutes: true },
+    });
+
+    const slowestDeliveryMinutes = slowestRate._max.maxMinutes ?? 0;
+
     const branches = await this.prisma.branch.findMany({
       where: {
         isActive: true,
@@ -671,7 +683,7 @@ export class DeliveryService {
                 in: productIds,
               },
               expiryDate: {
-                gt: new Date(),
+                gt: onlineExpiryCutoff(new Date(), slowestDeliveryMinutes),
               },
             },
           },
