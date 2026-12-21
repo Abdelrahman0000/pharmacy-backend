@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { Clock } from '../../src/common/clock.js';
 import { CheckoutService } from '../../src/checkout/checkout.service.js';
 import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
@@ -24,7 +25,7 @@ import {
 
 const prisma = createClient();
 const client = prisma as unknown as PrismaService;
-const checkout = new CheckoutService(client, new NotificationsService(client));
+const checkout = new CheckoutService(client, new NotificationsService(client), new Clock());
 
 const SCHEDULED_MESSAGE = 'Scheduled delivery is not available for online orders yet';
 const SUPER_EXPRESS_MESSAGE =

@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { BadRequestException } from '@nestjs/common';
 
 import { CartService } from '../../src/cart/cart.service.js';
+import { Clock } from '../../src/common/clock.js';
 import { CheckoutService } from '../../src/checkout/checkout.service.js';
 import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
@@ -24,7 +25,7 @@ import {
 const prisma = createClient();
 const client = prisma as unknown as PrismaService;
 const cart = new CartService(client);
-const checkout = new CheckoutService(client, new NotificationsService(client));
+const checkout = new CheckoutService(client, new NotificationsService(client), new Clock());
 
 const PRESCRIPTION_MESSAGE =
   'This product requires a prescription and cannot be ordered online yet';

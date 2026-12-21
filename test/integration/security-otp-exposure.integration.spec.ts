@@ -25,6 +25,7 @@ import { InventoryService } from '../../src/inventory/inventory.service.js';
 import { NotificationsService } from '../../src/notifications/notifications.service.js';
 import { OrdersService } from '../../src/orders/orders.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
+import { Clock } from '../../src/common/clock.js';
 import { createClient, truncateAll } from './support/database.js';
 import {
   assignBranch,
@@ -57,7 +58,7 @@ const config = new ConfigService({
 });
 const cart = new CartService(client);
 const notifications = new NotificationsService(client);
-const checkout = new CheckoutService(client, notifications);
+const checkout = new CheckoutService(client, notifications, new Clock());
 const orders = new OrdersService(client, notifications);
 const delivery = new DeliveryService(
   client,
