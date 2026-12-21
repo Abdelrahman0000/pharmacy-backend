@@ -14,6 +14,7 @@ import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
 import { PasswordService } from '../password/Password.service.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '../generated/prisma/client.js';
 @Injectable()
 export class AuthService {
   constructor(
@@ -24,54 +25,75 @@ export class AuthService {
   ) {}
 
   async register(data: RegisterDto) {
+    const email = data.email.trim().toLowerCase();
     const existingUserByEmail = await this.prisma.user.findUnique({
-      where: { email: data.email },
+      where: { email },
     });
 
     if (existingUserByEmail) {
-      throw new ConflictException('User with this email already exists');
+      throw new ConflictException('هذا البريد الإلكتروني مسجل بالفعل');
     }
     const existingUserByPhone = await this.prisma.user.findUnique({
       where: { phone: data.phone },
     });
     if (existingUserByPhone) {
-      throw new ConflictException('User with this phone number already exists');
+      throw new ConflictException('رقم الهاتف مسجل بالفعل');
     }
     const hashedPassword = await argon2.hash(data.password);
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const createNewUser = await tx.user.create({
-        data: {
-          name: data.name,
-          email: data.email,
-          phone: data.phone,
-          password: hashedPassword,
-          role: { connect: { name: 'CUSTOMER' } },
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          phone: true,
-        },
+    let result: {
+      user: { id: number; name: string; email: string; phone: string };
+      verificationToken: string;
+    };
+    try {
+      result = await this.prisma.$transaction(async (tx) => {
+        const createNewUser = await tx.user.create({
+          data: {
+            name: data.name,
+            email,
+            phone: data.phone,
+            password: hashedPassword,
+            role: { connect: { name: 'CUSTOMER' } },
+          },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+          },
+        });
+
+        const token = randomBytes(32).toString('hex');
+        const hashedToken = createHash('sha256').update(token).digest('hex');
+
+        await tx.emailVerificationToken.create({
+          data: {
+            userId: createNewUser.id,
+            token: hashedToken,
+            expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+          },
+        });
+
+        return {
+          user: createNewUser,
+          verificationToken: token,
+        };
       });
-
-      const token = randomBytes(32).toString('hex');
-      const hashedToken = createHash('sha256').update(token).digest('hex');
-
-      await tx.emailVerificationToken.create({
-        data: {
-          userId: createNewUser.id,
-          token: hashedToken,
-          expiresAt: new Date(Date.now() + 30 * 60 * 1000),
-        },
-      });
-
-      return {
-        user: createNewUser,
-        verificationToken: token,
-      };
-    });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const target = String(
+          (error.meta as { target?: unknown } | undefined)?.target ?? '',
+        );
+        if (target.includes('phone')) {
+          throw new ConflictException('رقم الهاتف مسجل بالفعل');
+        }
+        throw new ConflictException('هذا البريد الإلكتروني مسجل بالفعل');
+      }
+      throw error;
+    }
     await this.emailService.sendVerificationEmail(
       result.user.email,
       result.verificationToken,
@@ -105,8 +127,9 @@ export class AuthService {
       throw new BadRequestException('Email and password are required');
     }
 
+    const email = data.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
-      where: { email: data.email },
+      where: { email },
     });
 
     if (!user) {
@@ -132,8 +155,9 @@ export class AuthService {
     };
   }
   async forgotPassword(data: ForgotPasswordEmailDto) {
+    const email = data.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
-      where: { email: data.email },
+      where: { email },
     });
     if (!user) {
       return { message: 'If the email exists, a reset link will be sent' };
