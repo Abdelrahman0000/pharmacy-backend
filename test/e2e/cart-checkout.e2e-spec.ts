@@ -342,7 +342,7 @@ describe('E2E checkout: validation and negative paths', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.message).toBe(
-      'Only STANDARD and EXPRESS services are currently supported',
+      'Super express delivery is not available for online orders yet',
     );
     expect(await prisma.order.count()).toBe(0);
   });

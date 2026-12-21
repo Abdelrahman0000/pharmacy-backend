@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtStrategy } from './strategies/jwt.strategy.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { PermissionsGuard } from './guards/permissions.guard.js';
+import { RateLimitService } from './rate-limit/rate-limit.service.js';
 @Module({
   imports: [
     PrismaModule,
@@ -28,7 +29,13 @@ import { PermissionsGuard } from './guards/permissions.guard.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard, PermissionsGuard],
-  exports: [JwtAuthGuard, PermissionsGuard],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    JwtAuthGuard,
+    PermissionsGuard,
+    RateLimitService,
+  ],
+  exports: [JwtAuthGuard, PermissionsGuard, RateLimitService],
 })
 export class AuthModule {}

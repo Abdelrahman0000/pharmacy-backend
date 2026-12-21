@@ -335,7 +335,9 @@ describe('Unsupported delivery services at checkout', () => {
         recipientName: 'Recipient',
         recipientPhone: '+201000000000',
       }),
-    ).rejects.toThrow('Only STANDARD and EXPRESS services are currently supported');
+    ).rejects.toThrow(
+      'Super express delivery is not available for online orders yet',
+    );
   });
 
   it('rejects SCHEDULED checkout even when a scheduled rate exists', async () => {
