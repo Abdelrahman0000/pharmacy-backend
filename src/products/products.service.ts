@@ -241,7 +241,19 @@ export class ProductsService {
       where.branches = { some: { isAvailable: true } };
     }
 
-    const [rows, categories] = await Promise.all([
+    const narrowing: Prisma.ProductWhereInput[] = [];
+
+    if (categoryKeys.length > 0) {
+      narrowing.push({
+        categories: { some: { category: { key: { in: categoryKeys } } } },
+      });
+    }
+
+    if (manufacturers.length > 0) {
+      narrowing.push({ manufacturer: { in: manufacturers } });
+    }
+
+    const [facetRows, categories] = await Promise.all([
       this.prisma.product.findMany({ where, include: FILTER_INCLUDE }),
       this.prisma.category.findMany({
         where: { isActive: true },
@@ -249,12 +261,20 @@ export class ProductsService {
       }),
     ]);
 
+    const rows =
+      narrowing.length === 0
+        ? facetRows
+        : await this.prisma.product.findMany({
+            where: { ...where, AND: narrowing },
+            include: FILTER_INCLUDE,
+          });
+
     const categoryCounts = new Map<number, number>();
     const manufacturerCounts = new Map<string, number>();
     let lowestPrice: number | null = null;
     let highestPrice: number | null = null;
 
-    for (const row of rows) {
+    for (const row of facetRows) {
       for (const link of row.categories) {
         categoryCounts.set(
           link.categoryId,

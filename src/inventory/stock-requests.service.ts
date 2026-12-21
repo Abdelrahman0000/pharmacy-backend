@@ -10,6 +10,12 @@ import {
 import { fromZonedTime, formatInTimeZone } from 'date-fns-tz';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  isWriteConflictError,
+  waitBeforeRetry,
+  WRITE_CONFLICT_ATTEMPTS,
+} from '../prisma/write-conflict.js';
+
 import { Prisma } from '../generated/prisma/client.js';
 import { InventoryService } from './inventory.service.js';
 import { BatchesService } from '../batches/batches.service.js';
@@ -416,7 +422,7 @@ export class StockRequestsService {
 
     this.assertCanProcess(actor);
 
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -553,10 +559,11 @@ export class StockRequestsService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          isWriteConflictError(error) &&
           attempt < maxAttempts
         ) {
+          await waitBeforeRetry(attempt);
+
           continue;
         }
 
@@ -578,7 +585,7 @@ export class StockRequestsService {
 
     this.assertCanProcess(actor);
 
-    const maxAttempts = 3;
+    const maxAttempts = WRITE_CONFLICT_ATTEMPTS;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -648,10 +655,11 @@ export class StockRequestsService {
         );
       } catch (error) {
         if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2034' &&
+          isWriteConflictError(error) &&
           attempt < maxAttempts
         ) {
+          await waitBeforeRetry(attempt);
+
           continue;
         }
 

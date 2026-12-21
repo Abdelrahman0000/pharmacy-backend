@@ -936,3 +936,11 @@ model Notification {
   @@index([userId, isRead, createdAt])
   @@unique([userId, dedupeKey])
 }
+
+model RateLimitCounter {
+  key       String   @id
+  count     Int      @default(0)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
