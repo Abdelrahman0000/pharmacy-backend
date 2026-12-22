@@ -141,6 +141,27 @@ enum OrderCancellationReason {
   OTHER
 }
 
+enum ConversationStatus {
+  OPEN
+  CLOSED
+}
+
+enum ConversationCloseReason {
+  MANUAL
+  ORDER_FINISHED
+}
+
+enum MessageType {
+  USER
+  SYSTEM
+}
+
+enum AttachmentStatus {
+  PENDING
+  ATTACHED
+  DELETED
+}
+
 // =========================
 // Products, branches, stock
 // =========================
@@ -220,6 +241,7 @@ model Branch {
   carts                     Cart[]
   orders                    Order[]
   deliveryTrips             DeliveryTrip[]
+  conversations             Conversation[]
 }
 
 model BranchProduct {
@@ -408,6 +430,14 @@ model User {
   confirmedDeliveries     Delivery[]               @relation("DeliveryConfirmer")
   receivedReturns         Delivery[]               @relation("DeliveryReturnReceiver")
   notifications           Notification[]
+  customerConversations   Conversation[]             @relation("ConversationCustomer")
+  assignedConversations   Conversation[]             @relation("ConversationAssignee")
+  closedConversations     Conversation[]             @relation("ConversationCloser")
+  sentMessages            Message[]                  @relation("MessageSender")
+  uploadedAttachments     MessageAttachment[]        @relation("AttachmentUploader")
+  conversationAssignments ConversationAssignment[]   @relation("AssignmentEmployee")
+  assignmentsMade         ConversationAssignment[]   @relation("AssignmentActor")
+  chatReadStates          ConversationReadState[]    @relation("ReadStateUser")
 
   @@index([roleId])
 }
@@ -772,6 +802,7 @@ model Order {
   delivery              Delivery?
   sale                  Sales?
   notifications         Notification[]
+  conversation         Conversation?
 
   @@unique([userId, idempotencyKey])
   @@index([branchId, status, createdAt])
@@ -943,4 +974,107 @@ model RateLimitCounter {
   expiresAt DateTime
 
   @@index([expiresAt])
+}
+
+
+model Conversation {
+  id                  Int                     @id @default(autoincrement())
+  orderId             Int?                    @unique
+  customerId          Int
+  branchId            Int
+  assignedEmployeeId  Int?
+  status              ConversationStatus      @default(OPEN)
+  messageSeq          Int                     @default(0)
+  lastMessageAt       DateTime?
+  closedAt            DateTime?
+  closedById          Int?
+  closeReason         ConversationCloseReason?
+  reopenedAt          DateTime?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  order               Order?                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  customer            User                    @relation("ConversationCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  branch              Branch                  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  assignedEmployee    User?                   @relation("ConversationAssignee", fields: [assignedEmployeeId], references: [id], onDelete: SetNull)
+  closedBy            User?                   @relation("ConversationCloser", fields: [closedById], references: [id], onDelete: SetNull)
+  messages            Message[]
+  attachments         MessageAttachment[]
+  assignments         ConversationAssignment[]
+  readStates          ConversationReadState[]
+
+  @@index([customerId, lastMessageAt])
+  @@index([branchId, status, lastMessageAt])
+  @@index([assignedEmployeeId, status])
+}
+
+model Message {
+  id                Int          @id @default(autoincrement())
+  conversationId    Int
+  seq               Int
+  senderId          Int?
+  type              MessageType  @default(USER)
+  body              String?
+  clientMessageId   String?
+  createdAt         DateTime     @default(now())
+
+  conversation      Conversation        @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  sender            User?               @relation("MessageSender", fields: [senderId], references: [id], onDelete: SetNull)
+  attachments       MessageAttachment[]
+
+  @@unique([conversationId, seq])
+  @@unique([conversationId, senderId, clientMessageId])
+  @@index([senderId])
+}
+
+model MessageAttachment {
+  id                Int              @id @default(autoincrement())
+  conversationId    Int
+  messageId         Int?
+  uploadedById      Int
+  storageKey        String           @unique
+  originalName      String
+  mimeType          String
+  sizeBytes         Int
+  status            AttachmentStatus @default(PENDING)
+  createdAt         DateTime         @default(now())
+  attachedAt        DateTime?
+
+  conversation      Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  message           Message?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  uploadedBy        User         @relation("AttachmentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([messageId])
+  @@index([conversationId])
+  @@index([status, createdAt])
+}
+
+model ConversationAssignment {
+  id                Int       @id @default(autoincrement())
+  conversationId    Int
+  employeeId        Int
+  assignedById      Int?
+  startedAt         DateTime  @default(now())
+  endedAt           DateTime?
+  endReason         String?
+
+  conversation      Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  employee          User         @relation("AssignmentEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  assignedBy        User?        @relation("AssignmentActor", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, endedAt])
+  @@index([employeeId, endedAt])
+}
+
+model ConversationReadState {
+  conversationId    Int
+  userId            Int
+  lastReadSeq       Int       @default(0)
+  updatedAt         DateTime  @updatedAt
+
+  conversation      Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user              User         @relation("ReadStateUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId])
 }
