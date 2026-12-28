@@ -4,10 +4,12 @@ import {
   ParseIntPipe,
   Post,
   Req,
+  Get,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { Request } from 'express';
-
+import { GetMessagesQueryDto } from './dto/get-messages-query.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { ChatService } from './chat.service.js';
 
@@ -29,4 +31,18 @@ export class ChatController {
   ) {
     return this.chatService.createForOrder(req.user.userId, orderId);
   }
+@Get('conversations/:conversationId/messages')
+getMessages(
+  @Req() req: AuthenticatedRequest,
+  @Param('conversationId', ParseIntPipe) conversationId: number,
+  @Query() query: GetMessagesQueryDto,
+) {
+  return this.chatService.getMessages(
+    req.user.userId,
+    conversationId,
+    query.afterSeq,
+    query.beforeSeq,
+    query.limit,
+  );
+}
 }
