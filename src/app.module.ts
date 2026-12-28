@@ -22,6 +22,7 @@ import { CheckoutModule } from './checkout/checkout.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { StaffModule } from './staff/staff.module.js';
+import { ChatModule } from './chat/chat.module.js';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { StaffModule } from './staff/staff.module.js';
     OrdersModule,
     NotificationsModule,
     StaffModule,
+    ChatModule,
   ],
   controllers: [AppController],
   providers: [AppService],
