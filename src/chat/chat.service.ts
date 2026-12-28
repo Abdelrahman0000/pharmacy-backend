@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 
 } from '@nestjs/common';
 
@@ -153,5 +154,87 @@ export class ChatService {
             : messages[0].seq,
     },
   };
+}
+async sendMessage(
+  userId: number,
+  conversationId: number,
+  body: string,
+  clientMessageId: string,
+) {
+  await this.chatAccess.assertCanReply(userId, conversationId);
+
+  return this.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Conversation"
+      WHERE "id" = ${conversationId}
+      FOR UPDATE
+    `;
+
+    const conversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        id: true,
+        status: true,
+        messageSeq: true,
+      },
+    });
+
+    if (!conversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+
+    if (conversation.status !== ConversationStatus.OPEN) {
+      throw new ConflictException('Conversation is closed');
+    }
+
+    const existingMessage = await tx.message.findUnique({
+      where: {
+        conversationId_clientMessageId: {
+          conversationId,
+          clientMessageId,
+        },
+      },
+    });
+
+    if (existingMessage) {
+      if (existingMessage.senderId !== userId) {
+        throw new ConflictException(
+          'clientMessageId has already been used',
+        );
+      }
+
+      return existingMessage;
+    }
+
+    const nextSeq = conversation.messageSeq + 1;
+    const now = new Date();
+
+    await tx.conversation.update({
+      where: { id: conversationId },
+      data: {
+        messageSeq: nextSeq,
+        lastMessageAt: now,
+      },
+    });
+
+    return tx.message.create({
+      data: {
+        conversationId,
+        senderId: userId,
+        seq: nextSeq,
+        body,
+        clientMessageId,
+      },
+      include: {
+        sender: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+  });
 }
 }

@@ -7,12 +7,13 @@ import {
   Get,
   Query,
   UseGuards,
+  Body,
 } from '@nestjs/common';
 import { Request } from 'express';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { ChatService } from './chat.service.js';
-
+import { SendMessageDto } from './dto/send-message.dto.js';
 type AuthenticatedRequest = Request & {
   user: {
     userId: number;
@@ -43,6 +44,19 @@ getMessages(
     query.afterSeq,
     query.beforeSeq,
     query.limit,
+  );
+}
+@Post('conversations/:conversationId/messages')
+sendMessage(
+  @Req() req: AuthenticatedRequest,
+  @Param('conversationId', ParseIntPipe) conversationId: number,
+  @Body() dto: SendMessageDto,
+) {
+  return this.chatService.sendMessage(
+    req.user.userId,
+    conversationId,
+    dto.body,
+    dto.clientMessageId,
   );
 }
 }
