@@ -112,6 +112,57 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     client.emit('chat:left', { conversationId });
   }
 
+  @SubscribeMessage('chat:queue:join')
+  async joinBranchQueue(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { branchId?: number },
+  ) {
+    const branchId = Number(payload?.branchId);
+    if (!Number.isInteger(client.data.userId)) {
+      client.disconnect(true);
+      return;
+    }
+    if (!Number.isInteger(branchId) || branchId < 1) {
+      client.emit('chat:error', { code: 'INVALID_BRANCH_ID' });
+      return;
+    }
+    try {
+      await this.chatAccess.assertCanViewBranchQueue(client.data.userId, branchId);
+      await client.join(this.branchRoomName(branchId));
+      client.emit('chat:queue:joined', { branchId });
+    } catch {
+      client.emit('chat:error', { code: 'BRANCH_QUEUE_ACCESS_DENIED' });
+    }
+  }
+
+  @SubscribeMessage('chat:queue:leave')
+  async leaveBranchQueue(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { branchId?: number },
+  ) {
+    const branchId = Number(payload?.branchId);
+    if (!Number.isInteger(branchId) || branchId < 1) return;
+    await client.leave(this.branchRoomName(branchId));
+    client.emit('chat:queue:left', { branchId });
+  }
+
+  publishNewConversation(branchId: number, conversation: unknown) {
+    this.server?.to(this.branchRoomName(branchId)).emit('chat:new-conversation', conversation);
+  }
+
+  async publishQueueUpdateForConversation(conversationId: number, update: unknown) {
+    if (!this.server) return;
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { branchId: true },
+    });
+    if (conversation) {
+      this.server.to(this.branchRoomName(conversation.branchId)).emit('chat:queue:updated', {
+        conversationId,
+        update,
+      });
+    }
+  }
   publishMessage(conversationId: number, message: unknown) {
     this.server?.to(this.roomName(conversationId)).emit('chat:message', message);
   }
@@ -140,4 +191,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private roomName(conversationId: number) {
     return `conversation:${conversationId}`;
   }
+  private branchRoomName(branchId: number) {
+    return `branch:${branchId}`;
+  }
+
 }
