@@ -94,7 +94,14 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   userId: number,
   page = 1,
   limit = 20,
-) {
+  filters: {
+    status?: ConversationStatus;
+    assigned?: 'me' | 'unassigned' | 'any';
+    branchId?: number;
+    unreadOnly?: boolean;
+    orderId?: number;
+  } = {},
+ ) {
   if (
     !Number.isInteger(page) ||
     page < 1 ||
@@ -107,8 +114,41 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  const where =
-    await this.chatAccess.getConversationListScope(userId);
+  const customer = await this.isCustomer(userId);
+  if (customer && (filters.assigned !== undefined || filters.branchId !== undefined || filters.unreadOnly)) {
+    throw new BadRequestException('Staff conversation filters are not available to customers');
+  }
+  const scope = await this.chatAccess.getConversationListScope(userId);
+  const conditions: Prisma.ConversationWhereInput[] = [scope];
+  if (filters.status !== undefined) conditions.push({ status: filters.status });
+  if (filters.orderId !== undefined) conditions.push({ orderId: filters.orderId });
+  if (!customer && filters.branchId !== undefined) conditions.push({ branchId: filters.branchId });
+  if (!customer && filters.assigned === 'me') conditions.push({ assignedEmployeeId: userId });
+  if (!customer && filters.assigned === 'unassigned') conditions.push({ assignedEmployeeId: null });
+  if (!customer && filters.unreadOnly) {
+    const scopedIds = await this.prisma.conversation.findMany({
+      where: { AND: conditions },
+      select: { id: true },
+    });
+    const unreadRows = scopedIds.length > 0
+      ? await this.prisma.$queryRaw<Array<{ id: number }>>`
+          SELECT c."id"
+          FROM "Conversation" c
+          LEFT JOIN "ConversationReadState" r
+            ON r."conversationId" = c."id" AND r."userId" = ${userId}
+          WHERE c."id" IN (${Prisma.join(scopedIds.map((conversation) => conversation.id))})
+            AND EXISTS (
+              SELECT 1
+              FROM "Message" m
+              WHERE m."conversationId" = c."id"
+                AND m."seq" > COALESCE(r."lastReadSeq", 0)
+                AND m."senderId" IS DISTINCT FROM ${userId}
+            )
+        `
+      : [];
+    conditions.push({ id: { in: unreadRows.map((row) => row.id) } });
+  }
+  const where: Prisma.ConversationWhereInput = { AND: conditions };
 
   const [conversations, total] = await Promise.all([
     this.prisma.conversation.findMany({
