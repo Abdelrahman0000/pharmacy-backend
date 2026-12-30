@@ -580,7 +580,16 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
             },
             OR: [
               ...(conversation.assignedEmployeeId !== null
-                ? [{ id: conversation.assignedEmployeeId }]
+                ? [{
+                    id: conversation.assignedEmployeeId,
+                    branches: {
+                      some: {
+                        branchId: conversation.branchId,
+                        endedAt: null,
+                        branch: { isActive: true },
+                      },
+                    },
+                  }]
                 : [{
                     role: { name: ROLE_NAMES.EMPLOYEE },
                     branches: {
