@@ -233,11 +233,11 @@ export class ChatAccessService {
         conversation.assignedEmployeeId !== userId;
       const isUnassigned = conversation.assignedEmployeeId === null;
 
-      if (
-        assignedToAnotherEmployee ||
-        (isUnassigned && permission !== 'VIEW_CHATS' && !allowUnassignedEmployee)
-      ) {
+      if (assignedToAnotherEmployee) {
         throw new NotFoundException('Conversation not found');
+      }
+      if (isUnassigned && permission !== 'VIEW_CHATS' && !allowUnassignedEmployee) {
+        throw new ConflictException('Claim the conversation before replying');
       }
     }
 
