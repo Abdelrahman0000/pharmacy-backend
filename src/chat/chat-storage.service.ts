@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 
 const EXTENSIONS: Record<string, string> = {
   'application/pdf': '.pdf',
@@ -46,7 +46,7 @@ export class ChatStorageService {
       throw new Error('Invalid storage key');
     }
     const filePath = resolve(this.root, storageKey);
-    if (!filePath.startsWith(`${this.root}/`)) {
+    if (dirname(filePath) !== this.root) {
       throw new Error('Invalid storage key');
     }
     return filePath;
