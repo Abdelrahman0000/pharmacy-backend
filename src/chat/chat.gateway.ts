@@ -154,14 +154,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     try {
       if (!this.server) return;
       const conversation = await this.prisma.conversation.findUnique({
-      where: { id: conversationId },
-      select: { branchId: true },
-    });
-    if (conversation) {
-      await this.emitToBranchQueue(conversation.branchId, 'chat:queue:updated', {
-        conversationId,
-        update,
+        where: { id: conversationId },
+        select: { branchId: true },
       });
+      if (conversation) {
+        await this.emitToBranchQueue(conversation.branchId, 'chat:queue:updated', {
+          conversationId,
+          update,
+        });
       }
     } catch {
       return;
@@ -172,15 +172,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     try {
       if (!this.server) return;
       const room = this.branchRoomName(branchId);
-    const sockets = await this.server.in(room).fetchSockets();
-    await Promise.all(sockets.map(async (socket) => {
-      try {
-        await this.chatAccess.assertCanViewBranchQueue(socket.data.userId, branchId);
-      } catch {
-        await socket.leave(room);
-        socket.emit('chat:access-revoked', { branchId });
-      }
-    }));
+      const sockets = await this.server.in(room).fetchSockets();
+      await Promise.all(sockets.map(async (socket) => {
+        try {
+          await this.chatAccess.assertCanViewBranchQueue(socket.data.userId, branchId);
+        } catch {
+          await socket.leave(room);
+          socket.emit('chat:access-revoked', { branchId });
+        }
+      }));
       this.server.to(room).emit(event, payload);
     } catch {
       return;
