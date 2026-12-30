@@ -188,7 +188,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
   async publishMessage(conversationId: number, message: unknown) {
     try {
-      await this.refreshConversationAccess(conversationId);
+      if (!(await this.refreshConversationAccess(conversationId))) return;
       this.server?.to(this.roomName(conversationId)).emit('chat:message', message);
     } catch {
       return;
@@ -197,7 +197,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   async publishReadState(conversationId: number, readState: unknown) {
     try {
-      await this.refreshConversationAccess(conversationId);
+      if (!(await this.refreshConversationAccess(conversationId))) return;
       this.server?.to(this.roomName(conversationId)).emit('chat:read', readState);
     } catch {
       return;
@@ -208,9 +208,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server?.to(this.roomName(conversationId)).emit('chat:assignment', assignment);
   }
 
-  async refreshConversationAccess(conversationId: number) {
+  async refreshConversationAccess(conversationId: number): Promise<boolean> {
     try {
-      if (!this.server) return;
+      if (!this.server) return true;
       const room = this.roomName(conversationId);
       const sockets = await this.server.in(room).fetchSockets();
       await Promise.all(sockets.map(async (socket) => {
@@ -221,8 +221,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           socket.emit('chat:access-revoked', { conversationId });
         }
       }));
+      return true;
     } catch {
-      return;
+      return false;
     }
   }
 
