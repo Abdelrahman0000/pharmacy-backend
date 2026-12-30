@@ -146,8 +146,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     client.emit('chat:queue:left', { branchId });
   }
 
-  publishNewConversation(branchId: number, conversation: unknown) {
-    this.server?.to(this.branchRoomName(branchId)).emit('chat:new-conversation', conversation);
+  async publishNewConversation(branchId: number, conversation: unknown) {
+    await this.emitToBranchQueue(branchId, 'chat:new-conversation', conversation);
   }
 
   async publishQueueUpdateForConversation(conversationId: number, update: unknown) {
@@ -157,11 +157,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       select: { branchId: true },
     });
     if (conversation) {
-      this.server.to(this.branchRoomName(conversation.branchId)).emit('chat:queue:updated', {
+      await this.emitToBranchQueue(conversation.branchId, 'chat:queue:updated', {
         conversationId,
         update,
       });
     }
+  }
+
+  private async emitToBranchQueue(branchId: number, event: string, payload: unknown) {
+    if (!this.server) return;
+    const room = this.branchRoomName(branchId);
+    const sockets = await this.server.in(room).fetchSockets();
+    await Promise.all(sockets.map(async (socket) => {
+      try {
+        await this.chatAccess.assertCanViewBranchQueue(socket.data.userId, branchId);
+      } catch {
+        await socket.leave(room);
+        socket.emit('chat:access-revoked', { branchId });
+      }
+    }));
+    this.server.to(room).emit(event, payload);
   }
   publishMessage(conversationId: number, message: unknown) {
     this.server?.to(this.roomName(conversationId)).emit('chat:message', message);
