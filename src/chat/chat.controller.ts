@@ -117,6 +117,7 @@ export class ChatController {
     response.setHeader('Content-Type', attachment.mimeType);
     response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(attachment.originalName)}`);
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Cache-Control', 'private, no-store');
     return new StreamableFile(attachment.buffer);
   }
 }
