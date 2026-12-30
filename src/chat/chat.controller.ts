@@ -82,4 +82,14 @@ markAsRead(
     conversationId,
   );
 }
+@Patch('staff/conversations/:conversationId/claim')
+claimConversation(
+  @Req() req: AuthenticatedRequest,
+  @Param('conversationId', ParseIntPipe) conversationId: number,
+) {
+  return this.chatService.claimConversation(
+    req.user.userId,
+    conversationId,
+  );
+}
 }

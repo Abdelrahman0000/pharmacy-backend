@@ -441,4 +441,56 @@ export class ChatService {
     return readState;
   });
 }
+async claimConversation(userId: number, conversationId: number) {
+  await this.chatAccess.assertCanClaim(userId, conversationId);
+
+  return this.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Conversation"
+      WHERE "id" = ${conversationId}
+      FOR UPDATE
+    `;
+
+    const conversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        id: true,
+        status: true,
+        assignedEmployeeId: true,
+      },
+    });
+
+    if (!conversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+
+    if (conversation.status !== ConversationStatus.OPEN) {
+      throw new ConflictException('Conversation is closed');
+    }
+
+    if (conversation.assignedEmployeeId !== null) {
+      throw new ConflictException(
+        'Conversation has already been claimed',
+      );
+    }
+
+    const assignment = await tx.conversationAssignment.create({
+      data: {
+        conversationId,
+        employeeId: userId,
+        assignedById: null,
+      },
+    });
+
+    await tx.conversation.update({
+      where: { id: conversationId },
+      data: {
+        assignedEmployeeId: userId,
+      },
+    });
+
+    return assignment;
+  });
+}
 }
