@@ -31,6 +31,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
+    void this.cleanupExpiredPendingAttachments().catch(() => undefined);
     this.cleanupInterval = setInterval(() => {
       void this.cleanupExpiredPendingAttachments().catch(() => undefined);
     }, 60 * 60 * 1000);
@@ -51,21 +52,25 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         FROM "MessageAttachment"
         WHERE "status" = 'PENDING'::"AttachmentStatus"
           AND "createdAt" < ${expiredBefore}
+        ORDER BY "createdAt" ASC
+        LIMIT 100
         FOR UPDATE SKIP LOCKED
       `;
-      if (rows.length === 0) return [];
+      if (rows.length === 0) return 0;
       const attachments = await tx.messageAttachment.findMany({
         where: { id: { in: rows.map((row) => row.id) }, status: AttachmentStatus.PENDING },
         select: { id: true, storageKey: true },
       });
+      for (const attachment of attachments) {
+        await this.chatStorage.delete(attachment.storageKey);
+      }
       await tx.messageAttachment.updateMany({
         where: { id: { in: attachments.map((item) => item.id) }, status: AttachmentStatus.PENDING },
         data: { status: AttachmentStatus.DELETED },
       });
-      return attachments;
+      return attachments.length;
     });
-    await Promise.allSettled(expired.map((attachment) => this.chatStorage.delete(attachment.storageKey)));
-    return { deleted: expired.length };
+    return { deleted: expired };
   }
  async getConversations(
   userId: number,
