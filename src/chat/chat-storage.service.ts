@@ -120,10 +120,12 @@ export class ChatStorageService {
     const serviceKey = hmac(regionKey, 's3');
     const signingKey = hmac(serviceKey, 'aws4_request');
     const signature = createHmac('sha256', signingKey).update(stringToSign).digest('hex');
-    headers.authorization = `AWS4-HMAC-SHA256 Credential=${accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+    const requestHeaders = { ...headers };
+    delete requestHeaders.host;
+    requestHeaders.authorization = `AWS4-HMAC-SHA256 Credential=${accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
     const response = await fetch(url, {
       method,
-      headers,
+      headers: requestHeaders,
       ...(body ? { body: new Uint8Array(body) } : {}),
     });
     if (allowNotFound && response.status === 404) return response;
