@@ -428,8 +428,41 @@ export class ChatService {
         return existingMessage;
       }
 
-      const nextSeq = conversation.messageSeq + 1;
+      let nextSeq = conversation.messageSeq + 1;
+      let managerJoinedSeq: number | null = null;
       const now = new Date();
+
+      if (
+        conversation.assignedEmployeeId === null &&
+        userId !== conversation.customerId
+      ) {
+        const actor = await tx.user.findUnique({
+          where: { id: userId },
+          select: { role: { select: { name: true } } },
+        });
+
+        const isManager = [
+          ROLE_NAMES.BRANCH_MANAGER,
+          ROLE_NAMES.MULTI_BRANCH_MANAGER,
+          ROLE_NAMES.COMPANY_OWNER,
+        ].includes(actor?.role.name as string);
+
+        if (isManager) {
+          const previousMessage = await tx.message.findFirst({
+            where: {
+              conversationId,
+              senderId: userId,
+              type: MessageType.USER,
+            },
+            select: { id: true },
+          });
+
+          if (!previousMessage) {
+            managerJoinedSeq = nextSeq;
+            nextSeq += 1;
+          }
+        }
+      }
 
       await tx.conversation.update({
         where: { id: conversationId },
@@ -438,6 +471,17 @@ export class ChatService {
           lastMessageAt: now,
         },
       });
+
+      if (managerJoinedSeq !== null) {
+        await tx.message.create({
+          data: {
+            conversationId,
+            seq: managerJoinedSeq,
+            type: MessageType.SYSTEM,
+            body: 'انضم مدير الفرع إلى المحادثة.',
+          },
+        });
+      }
 
       const message = await tx.message.create({
         data: {
