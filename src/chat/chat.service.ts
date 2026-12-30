@@ -1838,7 +1838,7 @@ async unassignConversation(userId: number, conversationId: number) {
         SELECT "id"
         FROM "Role"
         WHERE "id" = ${actor.roleId}
-        FOR UPDATE
+        FOR SHARE
       `;
       const currentActor = await tx.user.findUnique({
         where: { id: userId },
@@ -1946,7 +1946,7 @@ async unassignConversation(userId: number, conversationId: number) {
       SELECT "id"
       FROM "Role"
       WHERE "id" = ${actor.roleId}
-      FOR UPDATE
+      FOR SHARE
     `;
     const currentActor = await tx.user.findUnique({
       where: { id: userId },
@@ -1972,7 +1972,7 @@ async unassignConversation(userId: number, conversationId: number) {
       WHERE rp."roleId" = ${currentActor.roleId}
         AND p."code" = ${permissionCode}
         AND p."isActive" = true
-      FOR UPDATE OF rp, p
+      FOR SHARE OF rp, p
     `;
     const permission = await tx.rolePermission.findFirst({
       where: {
@@ -1992,7 +1992,7 @@ async unassignConversation(userId: number, conversationId: number) {
       FROM "Branch"
       WHERE "id" = ${branchId}
         AND "isActive" = true
-      FOR UPDATE
+      FOR SHARE
     `;
     const activeBranch = await tx.branch.findFirst({
       where: { id: branchId, isActive: true },
