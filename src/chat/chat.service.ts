@@ -101,6 +101,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     unreadOnly?: boolean;
     orderId?: number;
   } = {},
+  staffOnly = false,
  ) {
   if (
     !Number.isInteger(page) ||
