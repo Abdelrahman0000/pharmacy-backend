@@ -73,6 +73,7 @@ export class ChatStaffController {
       conversationId,
       dto.body,
       dto.clientMessageId,
+      dto.attachmentIds,
     );
   }
 
