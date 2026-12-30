@@ -1489,6 +1489,13 @@ async unassignConversation(userId: number, conversationId: number) {
       throw new ConflictException('Chat access changed during the operation');
     }
 
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Role"
+      WHERE "id" = ${actor.roleId}
+      FOR UPDATE
+    `;
+
     const permission = await tx.rolePermission.findFirst({
       where: {
         roleId: actor.roleId,
@@ -1500,6 +1507,21 @@ async unassignConversation(userId: number, conversationId: number) {
 
     if (!permission) {
       throw new ConflictException('Chat permission changed during the operation');
+    }
+
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Branch"
+      WHERE "id" = ${branchId}
+        AND "isActive" = true
+      FOR UPDATE
+    `;
+    const activeBranch = await tx.branch.findFirst({
+      where: { id: branchId, isActive: true },
+      select: { id: true },
+    });
+    if (!activeBranch) {
+      throw new ConflictException('Branch is inactive');
     }
 
     if (actor.role.name !== ROLE_NAMES.COMPANY_OWNER) {
