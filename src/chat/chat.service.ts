@@ -775,6 +775,35 @@ async assignConversation(
       'تم تحويل المحادثة إلى موظف آخر.',
     );
 
+    const assignmentRecipients = [
+      ...new Set([
+        employeeId,
+        ...(conversation.assignedEmployeeId !== null
+          ? [conversation.assignedEmployeeId]
+          : []),
+      ]),
+    ].filter((recipientId) => recipientId !== userId);
+
+    if (assignmentRecipients.length > 0) {
+      await tx.notification.createMany({
+        data: assignmentRecipients.map((recipientId) => ({
+          userId: recipientId,
+          orderId: null,
+          type: 'CHAT_ASSIGNMENT',
+          title: 'Conversation assignment updated',
+          body: 'A conversation assignment involving you has changed.',
+          dedupeKey: [
+            'chat',
+            conversationId,
+            'assignment',
+            assignment.id,
+            recipientId,
+          ].join(':'),
+        })),
+        skipDuplicates: true,
+      });
+    }
+
     return assignment;
   });
 }
@@ -835,6 +864,24 @@ async unassignConversation(userId: number, conversationId: number) {
       conversationId,
       'عادت المحادثة إلى قائمة الانتظار.',
     );
+
+    if (conversation.assignedEmployeeId !== userId) {
+      await tx.notification.createMany({
+        data: [{
+          userId: conversation.assignedEmployeeId,
+          type: 'CHAT_ASSIGNMENT',
+          title: 'Conversation unassigned',
+          body: 'A conversation assigned to you has returned to the branch queue.',
+          dedupeKey: [
+            'chat',
+            conversationId,
+            'unassigned',
+            conversation.assignedEmployeeId,
+          ].join(':'),
+        }],
+        skipDuplicates: true,
+      });
+    }
 
     return updatedConversation;
   });
