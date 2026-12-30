@@ -1105,6 +1105,8 @@ async unassignConversation(userId: number, conversationId: number) {
       where: { id: conversationId },
       select: {
         id: true,
+        branchId: true,
+        orderId: true,
         status: true,
         assignedEmployeeId: true,
       },
@@ -1165,6 +1167,52 @@ async unassignConversation(userId: number, conversationId: number) {
             conversation.assignedEmployeeId,
           ].join(':'),
         }],
+        skipDuplicates: true,
+      });
+    }
+
+    const queueRecipients = await tx.user.findMany({
+      where: {
+        isActive: true,
+        id: { notIn: [userId, conversation.assignedEmployeeId] },
+        role: {
+          isActive: true,
+          name: {
+            in: [ROLE_NAMES.EMPLOYEE, ROLE_NAMES.BRANCH_MANAGER, ROLE_NAMES.MULTI_BRANCH_MANAGER],
+          },
+        },
+        OR: [
+          {
+            role: { name: ROLE_NAMES.EMPLOYEE },
+            branches: {
+              some: {
+                branchId: conversation.branchId,
+                endedAt: null,
+                isOnDuty: true,
+                branch: { isActive: true },
+              },
+            },
+          },
+          {
+            role: { name: { in: [ROLE_NAMES.BRANCH_MANAGER, ROLE_NAMES.MULTI_BRANCH_MANAGER] } },
+            branches: {
+              some: { branchId: conversation.branchId, endedAt: null, branch: { isActive: true } },
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    if (queueRecipients.length > 0) {
+      await tx.notification.createMany({
+        data: queueRecipients.map((recipient) => ({
+          userId: recipient.id,
+          orderId: conversation.orderId,
+          type: 'CHAT_ASSIGNMENT',
+          title: 'Conversation returned to queue',
+          body: 'A conversation is available in your branch queue.',
+          dedupeKey: ['chat', conversationId, 'queue-returned', recipient.id, conversation.assignedEmployeeId].join(':'),
+        })),
         skipDuplicates: true,
       });
     }
