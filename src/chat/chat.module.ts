@@ -8,6 +8,7 @@ import { ChatStaffController } from './chat-staff.controller.js';
 import { ChatService } from './chat.service.js';
 import { ChatStorageService } from './chat-storage.service.js';
 import { ChatGateway } from './chat.gateway.js';
+import { ChatRealtimeService } from './chat-realtime.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
 @Module({
@@ -22,7 +23,7 @@ import { ChatAccessService } from './chat-access/chat-access.service.js';
     }),
   ],
   controllers: [ChatController, ChatStaffController],
-  providers: [ChatService, ChatAccessService, ChatStorageService, ChatGateway],
+  providers: [ChatService, ChatAccessService, ChatStorageService, ChatGateway, ChatRealtimeService],
   exports: [ChatService, ChatAccessService],
 })
 export class ChatModule {}
