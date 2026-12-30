@@ -1061,6 +1061,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       tx,
       conversationId,
       'تم استلام المحادثة بواسطة أحد أفراد فريق الفرع.',
+      userId,
     );
 
     return assignment;
@@ -1186,6 +1187,7 @@ async assignConversation(
       tx,
       conversationId,
       'تم تحويل المحادثة إلى موظف آخر.',
+      userId,
     );
 
     const assignmentRecipients = [
@@ -1296,6 +1298,7 @@ async unassignConversation(userId: number, conversationId: number) {
       tx,
       conversationId,
       'عادت المحادثة إلى قائمة الانتظار.',
+      userId,
     );
 
     if (
@@ -1668,6 +1671,7 @@ async unassignConversation(userId: number, conversationId: number) {
     tx: Prisma.TransactionClient,
     conversationId: number,
     body: string,
+    readByUserId?: number,
   ) {
     const conversation = await tx.conversation.update({
       where: { id: conversationId },
@@ -1677,8 +1681,7 @@ async unassignConversation(userId: number, conversationId: number) {
       },
       select: { messageSeq: true },
     });
-
-    return tx.message.create({
+    const message = await tx.message.create({
       data: {
         conversationId,
         seq: conversation.messageSeq,
@@ -1686,6 +1689,30 @@ async unassignConversation(userId: number, conversationId: number) {
         body,
       },
     });
+    if (readByUserId !== undefined) {
+      await this.advanceReadCursor(tx, conversationId, readByUserId, message.seq);
+    }
+    return message;
+  }
+
+  private async advanceReadCursor(
+    tx: Prisma.TransactionClient,
+    conversationId: number,
+    userId: number,
+    seq: number,
+  ) {
+    await tx.$queryRaw`
+      INSERT INTO "ConversationReadState"
+        ("conversationId", "userId", "lastReadSeq", "updatedAt")
+      VALUES (${conversationId}, ${userId}, ${seq}, NOW())
+      ON CONFLICT ("conversationId", "userId")
+      DO UPDATE SET
+        "lastReadSeq" = GREATEST(
+          "ConversationReadState"."lastReadSeq",
+          EXCLUDED."lastReadSeq"
+        ),
+        "updatedAt" = NOW()
+    `;
   }
 
   private async closeExpiredConversation(conversationId: number) {
