@@ -429,9 +429,11 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     await this.chatAccess.assertCanReply(userId, conversationId);
 
     let shouldBroadcast = true;
+    let shouldBroadcastQueueUpdate = false;
     let managerJoinedMessage: unknown;
     const message = await this.prisma.$transaction(async (tx) => {
       const conversation = await this.assertCanReplyInTransaction(tx, userId, conversationId);
+      shouldBroadcastQueueUpdate = conversation.assignedEmployeeId === null;
 
       const existingMessage = await tx.message.findUnique({
         where: {
@@ -697,6 +699,12 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         },
       });
     });
+    if (shouldBroadcastQueueUpdate) {
+      await this.chatGateway.publishQueueUpdateForConversation(conversationId, {
+        type: 'MESSAGE',
+        seq: message?.seq,
+      });
+    }
     if (shouldBroadcast) {
       if (managerJoinedMessage) {
         await this.chatGateway.publishMessage(conversationId, managerJoinedMessage);
