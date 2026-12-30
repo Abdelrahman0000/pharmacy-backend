@@ -477,6 +477,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
       if (existingMessage) {
         shouldBroadcast = false;
+        shouldBroadcastQueueUpdate = false;
         if (existingMessage.senderId !== userId) {
           throw new ConflictException(
             'clientMessageId has already been used',
