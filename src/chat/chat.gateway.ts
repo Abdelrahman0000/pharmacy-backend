@@ -66,6 +66,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         client.disconnect(true);
       }, Math.max(0, expiresIn));
     } catch {
+      client.emit('auth:error');
       client.disconnect(true);
     }
   }
