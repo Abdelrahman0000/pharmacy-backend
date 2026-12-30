@@ -14,6 +14,9 @@ export class ChatRealtimeService {
     return this.gateway.publishQueueUpdateForConversation(conversationId, update);
   }
 
+  publishConversationUpdated(conversationId: number, update: unknown) {
+    return this.gateway.publishConversationUpdated(conversationId, update);
+  }
   publishMessage(conversationId: number, message: unknown) {
     return this.gateway.publishMessage(conversationId, message);
   }
