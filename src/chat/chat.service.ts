@@ -962,6 +962,7 @@ async assignConversation(
       userId,
       initialConversation.branchId,
       'MANAGE_CHATS',
+      [employeeId],
     );
     await tx.$queryRaw`
       SELECT "id"
@@ -993,21 +994,6 @@ async assignConversation(
         'Conversation is already assigned to this employee',
       );
     }
-
-    await tx.$queryRaw`
-      SELECT "id"
-      FROM "User"
-      WHERE "id" = ${employeeId}
-      FOR UPDATE
-    `;
-    await tx.$queryRaw`
-      SELECT "id"
-      FROM "UserBranch"
-      WHERE "userId" = ${employeeId}
-        AND "branchId" = ${conversation.branchId}
-        AND "endedAt" IS NULL
-      FOR UPDATE
-    `;
 
     const employee = await tx.user.findFirst({
       where: {
@@ -1463,13 +1449,17 @@ async unassignConversation(userId: number, conversationId: number) {
     userId: number,
     branchId: number,
     permissionCode: 'REPLY_CHATS' | 'MANAGE_CHATS',
+    additionalUserIds: number[] = [],
   ) {
-    await tx.$queryRaw`
-      SELECT "id"
-      FROM "User"
-      WHERE "id" = ${userId}
-      FOR UPDATE
-    `;
+    const userIdsToLock = [...new Set([userId, ...additionalUserIds])].sort((a, b) => a - b);
+    for (const id of userIdsToLock) {
+      await tx.$queryRaw`
+        SELECT "id"
+        FROM "User"
+        WHERE "id" = ${id}
+        FOR UPDATE
+      `;
+    }
 
     const actor = await tx.user.findUnique({
       where: { id: userId },
@@ -1522,6 +1512,17 @@ async unassignConversation(userId: number, conversationId: number) {
     });
     if (!activeBranch) {
       throw new ConflictException('Branch is inactive');
+    }
+
+    for (const additionalUserId of additionalUserIds) {
+      await tx.$queryRaw`
+        SELECT "id"
+        FROM "UserBranch"
+        WHERE "userId" = ${additionalUserId}
+          AND "branchId" = ${branchId}
+          AND "endedAt" IS NULL
+        FOR UPDATE
+      `;
     }
 
     if (actor.role.name !== ROLE_NAMES.COMPANY_OWNER) {
