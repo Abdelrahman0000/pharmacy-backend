@@ -17,6 +17,7 @@ import {
 } from '../generated/prisma/client.js';
 import { ROLE_NAMES } from '../auth/role-names.js';
 import { ChatStorageService } from './chat-storage.service.js';
+import { ChatGateway } from './chat.gateway.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
@@ -28,6 +29,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     private readonly chatAccess: ChatAccessService,
     private readonly configService: ConfigService,
     private readonly chatStorage: ChatStorageService,
+    private readonly chatGateway: ChatGateway,
   ) {}
 
   onModuleInit() {
@@ -423,7 +425,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanReply(userId, conversationId);
 
-    return this.prisma.$transaction(async (tx) => {
+    let shouldBroadcast = true;
+    let managerJoinedMessage: unknown;
+    const message = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
         SELECT "id"
         FROM "Conversation"
@@ -498,6 +502,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (existingMessage) {
+        shouldBroadcast = false;
         if (existingMessage.senderId !== userId) {
           throw new ConflictException(
             'clientMessageId has already been used',
@@ -553,7 +558,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       });
 
       if (managerJoinedSeq !== null) {
-        await tx.message.create({
+        managerJoinedMessage = await tx.message.create({
           data: {
             conversationId,
             seq: managerJoinedSeq,
@@ -721,8 +726,14 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         },
       });
     });
+    if (shouldBroadcast) {
+      if (managerJoinedMessage) {
+        this.chatGateway.publishMessage(conversationId, managerJoinedMessage);
+      }
+      this.chatGateway.publishMessage(conversationId, message);
+    }
+    return message;
   }
-
   async uploadAttachment(
     userId: number,
     conversationId: number,
