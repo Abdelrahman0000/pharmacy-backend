@@ -3,7 +3,6 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
-
 } from '@nestjs/common';
 
 import {
@@ -20,6 +19,126 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly chatAccess: ChatAccessService,
   ) {}
+
+  async getConversations(
+    userId: number,
+    page = 1,
+    limit = 20,
+  ) {
+    if (
+      !Number.isInteger(page) ||
+      page < 1 ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      throw new BadRequestException(
+        'Invalid pagination parameters',
+      );
+    }
+
+    const where =
+      await this.chatAccess.getConversationListScope(userId);
+
+    const [conversations, total] = await Promise.all([
+      this.prisma.conversation.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: [
+          { lastMessageAt: 'desc' },
+          { createdAt: 'desc' },
+        ],
+        include: {
+          customer: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          branch: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          assignedEmployee: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          order: {
+            select: {
+              id: true,
+            },
+          },
+          messages: {
+            take: 1,
+            orderBy: {
+              seq: 'desc',
+            },
+            include: {
+              sender: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+          },
+          readStates: {
+            where: {
+              userId,
+            },
+            select: {
+              lastReadSeq: true,
+            },
+          },
+          _count: {
+            select: {
+              messages: true,
+            },
+          },
+        },
+      }),
+      this.prisma.conversation.count({ where }),
+    ]);
+
+    const data = conversations.map((conversation) => {
+      const lastReadSeq =
+        conversation.readStates[0]?.lastReadSeq ?? 0;
+
+      return {
+        id: conversation.id,
+        orderId: conversation.orderId,
+        customer: conversation.customer,
+        branch: conversation.branch,
+        assignedEmployee: conversation.assignedEmployee,
+        status: conversation.status,
+        messageSeq: conversation.messageSeq,
+        lastMessageAt: conversation.lastMessageAt,
+        createdAt: conversation.createdAt,
+        latestMessage: conversation.messages[0] ?? null,
+        unreadCount: Math.max(
+          0,
+          conversation.messageSeq - lastReadSeq,
+        ),
+        messagesCount: conversation._count.messages,
+      };
+    });
+
+    return {
+      data,
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
   async createForOrder(userId: number, orderId: number) {
     const order = await this.prisma.order.findFirst({
       where: {
@@ -61,11 +180,12 @@ export class ChatService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const conversation = await this.prisma.conversation.findUnique({
-          where: {
-            orderId: order.id,
-          },
-        });
+        const conversation =
+          await this.prisma.conversation.findUnique({
+            where: {
+              orderId: order.id,
+            },
+          });
 
         if (conversation) {
           return conversation;
@@ -75,157 +195,51 @@ export class ChatService {
       throw error;
     }
   }
+
   async getMessages(
-  userId: number,
-  conversationId: number,
-  afterSeq?: number,
-  beforeSeq?: number,
-  limit = 30,
-) {
-  await this.chatAccess.assertCanView(userId, conversationId);
-
-  if (afterSeq !== undefined && beforeSeq !== undefined) {
-    throw new BadRequestException(
-      'afterSeq and beforeSeq cannot be used together',
-    );
-  }
-
-  if (
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > 100
+    userId: number,
+    conversationId: number,
+    afterSeq?: number,
+    beforeSeq?: number,
+    limit = 30,
   ) {
-    throw new BadRequestException('limit must be between 1 and 100');
-  }
-
-  const isAfterQuery = afterSeq !== undefined;
-
-  const fetchedMessages = await this.prisma.message.findMany({
-    where: {
+    await this.chatAccess.assertCanView(
+      userId,
       conversationId,
-      ...(isAfterQuery && {
-        seq: { gt: afterSeq },
-      }),
-      ...(beforeSeq !== undefined && {
-        seq: { lt: beforeSeq },
-      }),
-    },
-    orderBy: {
-      seq: isAfterQuery ? 'asc' : 'desc',
-    },
-    take: limit + 1,
-    include: {
-      sender: {
-        select: {
-          id: true,
-          name: true,
-        },
-      },
-      attachments: {
-        where: {
-          status: AttachmentStatus.ATTACHED,
-        },
-        select: {
-          id: true,
-          originalName: true,
-          mimeType: true,
-          sizeBytes: true,
-        },
-      },
-    },
-  });
+    );
 
-  const hasMore = fetchedMessages.length > limit;
-  const messages = fetchedMessages.slice(0, limit);
-
-  if (!isAfterQuery) {
-    messages.reverse();
-  }
-
-  return {
-    messages,
-    meta: {
-      hasMore,
-      nextCursor:
-        messages.length === 0
-          ? null
-          : isAfterQuery
-            ? messages[messages.length - 1].seq
-            : messages[0].seq,
-    },
-  };
-}
-async sendMessage(
-  userId: number,
-  conversationId: number,
-  body: string,
-  clientMessageId: string,
-) {
-  await this.chatAccess.assertCanReply(userId, conversationId);
-
-  return this.prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`
-      SELECT "id"
-      FROM "Conversation"
-      WHERE "id" = ${conversationId}
-      FOR UPDATE
-    `;
-
-    const conversation = await tx.conversation.findUnique({
-      where: { id: conversationId },
-      select: {
-        id: true,
-        status: true,
-        messageSeq: true,
-      },
-    });
-
-    if (!conversation) {
-      throw new NotFoundException('Conversation not found');
+    if (afterSeq !== undefined && beforeSeq !== undefined) {
+      throw new BadRequestException(
+        'afterSeq and beforeSeq cannot be used together',
+      );
     }
 
-    if (conversation.status !== ConversationStatus.OPEN) {
-      throw new ConflictException('Conversation is closed');
+    if (
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      throw new BadRequestException(
+        'limit must be between 1 and 100',
+      );
     }
 
-    const existingMessage = await tx.message.findUnique({
+    const isAfterQuery = afterSeq !== undefined;
+
+    const fetchedMessages = await this.prisma.message.findMany({
       where: {
-        conversationId_clientMessageId: {
-          conversationId,
-          clientMessageId,
-        },
-      },
-    });
-
-    if (existingMessage) {
-      if (existingMessage.senderId !== userId) {
-        throw new ConflictException(
-          'clientMessageId has already been used',
-        );
-      }
-
-      return existingMessage;
-    }
-
-    const nextSeq = conversation.messageSeq + 1;
-    const now = new Date();
-
-    await tx.conversation.update({
-      where: { id: conversationId },
-      data: {
-        messageSeq: nextSeq,
-        lastMessageAt: now,
-      },
-    });
-
-    return tx.message.create({
-      data: {
         conversationId,
-        senderId: userId,
-        seq: nextSeq,
-        body,
-        clientMessageId,
+        ...(isAfterQuery && {
+          seq: { gt: afterSeq },
+        }),
+        ...(beforeSeq !== undefined && {
+          seq: { lt: beforeSeq },
+        }),
       },
+      orderBy: {
+        seq: isAfterQuery ? 'asc' : 'desc',
+      },
+      take: limit + 1,
       include: {
         sender: {
           select: {
@@ -233,8 +247,129 @@ async sendMessage(
             name: true,
           },
         },
+        attachments: {
+          where: {
+            status: AttachmentStatus.ATTACHED,
+          },
+          select: {
+            id: true,
+            originalName: true,
+            mimeType: true,
+            sizeBytes: true,
+          },
+        },
       },
     });
-  });
-}
+
+    const hasMore = fetchedMessages.length > limit;
+    const messages = fetchedMessages.slice(0, limit);
+
+    if (!isAfterQuery) {
+      messages.reverse();
+    }
+
+    return {
+      messages,
+      meta: {
+        hasMore,
+        nextCursor:
+          messages.length === 0
+            ? null
+            : isAfterQuery
+              ? messages[messages.length - 1].seq
+              : messages[0].seq,
+      },
+    };
+  }
+
+  async sendMessage(
+    userId: number,
+    conversationId: number,
+    body: string,
+    clientMessageId: string,
+  ) {
+    await this.chatAccess.assertCanReply(
+      userId,
+      conversationId,
+    );
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT "id"
+        FROM "Conversation"
+        WHERE "id" = ${conversationId}
+        FOR UPDATE
+      `;
+
+      const conversation =
+        await tx.conversation.findUnique({
+          where: { id: conversationId },
+          select: {
+            id: true,
+            status: true,
+            messageSeq: true,
+          },
+        });
+
+      if (!conversation) {
+        throw new NotFoundException(
+          'Conversation not found',
+        );
+      }
+
+      if (conversation.status !== ConversationStatus.OPEN) {
+        throw new ConflictException(
+          'Conversation is closed',
+        );
+      }
+
+      const existingMessage = await tx.message.findUnique({
+        where: {
+          conversationId_clientMessageId: {
+            conversationId,
+            clientMessageId,
+          },
+        },
+      });
+
+      if (existingMessage) {
+        if (existingMessage.senderId !== userId) {
+          throw new ConflictException(
+            'clientMessageId has already been used',
+          );
+        }
+
+        return existingMessage;
+      }
+
+      const nextSeq = conversation.messageSeq + 1;
+      const now = new Date();
+
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          messageSeq: nextSeq,
+          lastMessageAt: now,
+        },
+      });
+
+      return tx.message.create({
+        data: {
+          conversationId,
+          senderId: userId,
+          seq: nextSeq,
+          body,
+          clientMessageId,
+        },
+        include: {
+          sender: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+        },
+      });
+    });
+  }
 }

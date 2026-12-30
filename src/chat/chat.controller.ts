@@ -9,6 +9,7 @@ import {
   UseGuards,
   Body,
 } from '@nestjs/common';
+import { GetConversationsQueryDto } from './dto/get-conversations-query.dto.js';
 import { Request } from 'express';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
@@ -57,6 +58,17 @@ sendMessage(
     conversationId,
     dto.body,
     dto.clientMessageId,
+  );
+}
+@Get('conversations')
+getConversations(
+  @Req() req: AuthenticatedRequest,
+  @Query() query: GetConversationsQueryDto,
+) {
+  return this.chatService.getConversations(
+    req.user.userId,
+    query.page,
+    query.limit,
   );
 }
 }
