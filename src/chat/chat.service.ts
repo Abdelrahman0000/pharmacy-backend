@@ -865,7 +865,10 @@ async unassignConversation(userId: number, conversationId: number) {
       'عادت المحادثة إلى قائمة الانتظار.',
     );
 
-    if (conversation.assignedEmployeeId !== userId) {
+    if (
+      conversation.assignedEmployeeId !== null &&
+      conversation.assignedEmployeeId !== userId
+    ) {
       await tx.notification.createMany({
         data: [{
           userId: conversation.assignedEmployeeId,
