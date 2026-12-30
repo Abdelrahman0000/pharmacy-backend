@@ -34,7 +34,7 @@ type AuthenticatedRequest = Request & {
 export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 
-  @Post('orders/:orderId')
+  @Post('orders/:orderId/conversation')
   createForOrder(
     @Req() req: AuthenticatedRequest,
     @Param('orderId', ParseIntPipe) orderId: number,
@@ -51,9 +51,17 @@ export class ChatController {
       req.user.userId,
       query.page,
       query.limit,
+      { status: query.status, orderId: query.orderId },
     );
   }
 
+  @Get('conversations/:conversationId')
+  getConversation(
+    @Req() req: AuthenticatedRequest,
+    @Param('conversationId', ParseIntPipe) conversationId: number,
+  ) {
+    return this.chatService.getConversation(req.user.userId, conversationId);
+  }
   @Get('conversations/:conversationId/messages')
   getMessages(
     @Req() req: AuthenticatedRequest,
