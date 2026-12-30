@@ -14,6 +14,7 @@ import {
   MessageType,
 } from '../generated/prisma/client.js';
 import { ROLE_NAMES } from '../auth/role-names.js';
+import { ChatStorageService } from './chat-storage.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
@@ -23,6 +24,7 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly chatAccess: ChatAccessService,
     private readonly configService: ConfigService,
+    private readonly chatStorage: ChatStorageService,
   ) {}
 
  async getConversations(
@@ -368,8 +370,9 @@ export class ChatService {
   async sendMessage(
     userId: number,
     conversationId: number,
-    body: string,
+    body: string | undefined,
     clientMessageId: string,
+    attachmentIds: number[] = [],
   ) {
     await this.chatAccess.assertCanReply(userId, conversationId);
     await this.closeExpiredConversation(conversationId);
@@ -417,6 +420,27 @@ export class ChatService {
           },
         },
       });
+
+      if (attachmentIds.length > 4 || new Set(attachmentIds).size !== attachmentIds.length) {
+        throw new BadRequestException('A message can contain up to four unique attachments');
+      }
+      if (!body?.trim() && attachmentIds.length === 0) {
+        throw new BadRequestException('A message must contain text or an attachment');
+      }
+      const pendingAttachments = attachmentIds.length > 0
+        ? await tx.messageAttachment.findMany({
+            where: {
+              id: { in: attachmentIds },
+              conversationId,
+              uploadedById: userId,
+              status: AttachmentStatus.PENDING,
+            },
+            select: { id: true },
+          })
+        : [];
+      if (pendingAttachments.length !== attachmentIds.length) {
+        throw new ConflictException('One or more attachments are invalid or already used');
+      }
 
       if (existingMessage) {
         if (existingMessage.senderId !== userId) {
@@ -489,7 +513,7 @@ export class ChatService {
           conversationId,
           senderId: userId,
           seq: nextSeq,
-          body,
+          body: body?.trim() || null,
           clientMessageId,
         },
         include: {
@@ -612,10 +636,99 @@ export class ChatService {
         });
       }
 
-      return message;
+      if (attachmentIds.length > 0) {
+        await tx.messageAttachment.updateMany({
+          where: {
+            id: { in: attachmentIds },
+            conversationId,
+            uploadedById: userId,
+            status: AttachmentStatus.PENDING,
+          },
+          data: {
+            messageId: message.id,
+            status: AttachmentStatus.ATTACHED,
+            attachedAt: now,
+          },
+        });
+      }
+
+      return tx.message.findUnique({
+        where: { id: message.id },
+        include: {
+          sender: { select: { id: true, name: true } },
+          attachments: {
+            where: { status: AttachmentStatus.ATTACHED },
+            select: { id: true, originalName: true, mimeType: true, sizeBytes: true },
+          },
+        },
+      });
     });
   }
 
+  async uploadAttachment(
+    userId: number,
+    conversationId: number,
+    file: { buffer: Buffer; originalname: string; size: number },
+  ) {
+    if (!file?.buffer?.length || file.size > 5 * 1024 * 1024) {
+      throw new BadRequestException('Attachment must be a non-empty file no larger than 5 MB');
+    }
+    await this.chatAccess.assertCanReply(userId, conversationId);
+    await this.closeExpiredConversation(conversationId);
+    await this.chatAccess.assertCanReply(userId, conversationId);
+    const mimeType = this.detectAttachmentMime(file.buffer);
+    if (!mimeType) {
+      throw new BadRequestException('Only PDF, JPEG, PNG, and WebP files are allowed');
+    }
+    const storageKey = await this.chatStorage.save(file.buffer, mimeType);
+    try {
+      const originalName = (file.originalname.split(/[\\/]/).pop() || 'attachment')
+        .replace(/[\\u0000-\\u001f\\u007f]/g, '')
+        .slice(0, 255);
+      return await this.prisma.messageAttachment.create({
+        data: {
+          conversationId,
+          uploadedById: userId,
+          storageKey,
+          originalName,
+          mimeType,
+          sizeBytes: file.size,
+        },
+        select: { id: true, originalName: true, mimeType: true, sizeBytes: true, status: true },
+      });
+    } catch (error) {
+      await this.chatStorage.delete(storageKey);
+      throw error;
+    }
+  }
+
+  async getAttachment(userId: number, attachmentId: number) {
+    const attachment = await this.prisma.messageAttachment.findUnique({
+      where: { id: attachmentId },
+      select: {
+        id: true,
+        conversationId: true,
+        storageKey: true,
+        originalName: true,
+        mimeType: true,
+        status: true,
+      },
+    });
+    if (!attachment || attachment.status !== AttachmentStatus.ATTACHED) {
+      throw new NotFoundException('Attachment not found');
+    }
+    await this.chatAccess.assertCanView(userId, attachment.conversationId);
+    const buffer = await this.chatStorage.read(attachment.storageKey);
+    return { buffer, mimeType: attachment.mimeType, originalName: attachment.originalName };
+  }
+
+  private detectAttachmentMime(buffer: Buffer): string | null {
+    if (buffer.length >= 5 && buffer.subarray(0, 5).toString() === '%PDF-') return 'application/pdf';
+    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+    if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+    if (buffer.length >= 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+    return null;
+  }
   async markAsRead(
     userId: number,
     conversationId: number,
