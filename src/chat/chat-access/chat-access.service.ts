@@ -126,7 +126,7 @@ export class ChatAccessService {
       },
       select: { id: true },
     });
-    if (!membership) throw new NotFoundException('Branch queue not found');
+    if (!membership) throw new ForbiddenException('You are not eligible for this branch queue');
     return true;
   }
   private async assertPermission(roleId: number, permission: ChatPermission) {
