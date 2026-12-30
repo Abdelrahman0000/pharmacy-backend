@@ -1652,8 +1652,12 @@ async unassignConversation(userId: number, conversationId: number) {
     return conversations.map((conversation) => conversation.id);
   }
 
-  async revokeStaffAccess(userId: number, conversationIds: number[]) {
-    await this.chatGateway.revokeUserRooms(userId);
+  async revokeStaffAccess(userId: number, conversationIds: number[], disconnect = false) {
+    if (disconnect) {
+      await this.chatGateway.disconnectUser(userId);
+    } else {
+      await this.chatGateway.revokeUserRooms(userId);
+    }
     for (const conversationId of conversationIds) {
       if (await this.chatGateway.refreshConversationAccess(conversationId)) {
         this.chatGateway.publishAssignmentChanged(conversationId, { assignedEmployeeId: null });
