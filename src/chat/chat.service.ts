@@ -1585,10 +1585,30 @@ async unassignConversation(userId: number, conversationId: number) {
     const configuredDays = Number(
       this.configService.get<string>('CHAT_AUTO_CLOSE_DAYS') ?? '7',
     );
-    const autoCloseDays =
-      Number.isInteger(configuredDays) && configuredDays > 0
-        ? configuredDays
-        : 7;
+    const autoCloseDays = Number.isInteger(configuredDays) && configuredDays > 0 ? configuredDays : 7;
+    const isExpired = (candidate: {
+      status: ConversationStatus;
+      reopenedAt: Date | null;
+      order: { deliveredAt: Date | null; cancelledAt: Date | null } | null;
+    } | null) => {
+      const terminalAt = candidate?.order?.deliveredAt ?? candidate?.order?.cancelledAt;
+      const completionAt = terminalAt && candidate?.reopenedAt && candidate.reopenedAt > terminalAt
+        ? candidate.reopenedAt
+        : terminalAt;
+      return candidate?.status === ConversationStatus.OPEN &&
+        completionAt !== null && completionAt !== undefined &&
+        Date.now() >= completionAt.getTime() + autoCloseDays * 24 * 60 * 60 * 1000;
+    };
+
+    const candidate = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        status: true,
+        reopenedAt: true,
+        order: { select: { deliveredAt: true, cancelledAt: true } },
+      },
+    });
+    if (!isExpired(candidate)) return;
 
     const closedMessage = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
@@ -1597,7 +1617,6 @@ async unassignConversation(userId: number, conversationId: number) {
         WHERE "id" = ${conversationId}
         FOR UPDATE
       `;
-
       const conversation = await tx.conversation.findUnique({
         where: { id: conversationId },
         select: {
@@ -1605,41 +1624,13 @@ async unassignConversation(userId: number, conversationId: number) {
           status: true,
           messageSeq: true,
           reopenedAt: true,
-          order: {
-            select: {
-              deliveredAt: true,
-              cancelledAt: true,
-            },
-          },
+          order: { select: { deliveredAt: true, cancelledAt: true } },
         },
       });
-
-      const terminalAt =
-        conversation?.order?.deliveredAt ?? conversation?.order?.cancelledAt;
-      const completionAt = terminalAt && conversation?.reopenedAt && conversation.reopenedAt > terminalAt
-        ? conversation.reopenedAt
-        : terminalAt;
-
-      if (
-        !conversation ||
-        conversation.status !== ConversationStatus.OPEN ||
-        !completionAt
-      ) {
-        return null;
-      }
-
-      const closeAt = new Date(
-        completionAt.getTime() +
-          autoCloseDays * 24 * 60 * 60 * 1000,
-      );
-
-      if (Date.now() < closeAt.getTime()) {
-        return null;
-      }
+      if (!isExpired(conversation)) return null;
 
       const now = new Date();
       const nextSeq = conversation.messageSeq + 1;
-
       await tx.conversation.update({
         where: { id: conversationId },
         data: {
@@ -1651,7 +1642,6 @@ async unassignConversation(userId: number, conversationId: number) {
           lastMessageAt: now,
         },
       });
-
       return tx.message.create({
         data: {
           conversationId,
