@@ -9,7 +9,10 @@ import {
   Prisma,
   ConversationStatus,
   AttachmentStatus,
+  ConversationCloseReason,
+  MessageType,
 } from '../generated/prisma/client.js';
+import { ROLE_NAMES } from '../auth/role-names.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
@@ -645,4 +648,118 @@ async unassignConversation(userId: number, conversationId: number) {
     });
   });
 }
+
+  async closeConversation(userId: number, conversationId: number) {
+    await this.chatAccess.assertCanManage(userId, conversationId);
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT "id"
+        FROM "Conversation"
+        WHERE "id" = ${conversationId}
+        FOR UPDATE
+      `;
+
+      const conversation = await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: {
+          id: true,
+          status: true,
+          messageSeq: true,
+        },
+      });
+
+      if (!conversation) {
+        throw new NotFoundException('Conversation not found');
+      }
+
+      if (conversation.status !== ConversationStatus.OPEN) {
+        throw new ConflictException('Conversation is already closed');
+      }
+
+      const now = new Date();
+      const nextSeq = conversation.messageSeq + 1;
+
+      const updatedConversation = await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          status: ConversationStatus.CLOSED,
+          closedAt: now,
+          closedById: userId,
+          closeReason: ConversationCloseReason.MANUAL,
+          messageSeq: nextSeq,
+          lastMessageAt: now,
+        },
+      });
+
+      const message = await tx.message.create({
+        data: {
+          conversationId,
+          seq: nextSeq,
+          type: MessageType.SYSTEM,
+          body: 'تم إغلاق المحادثة بواسطة الإدارة.',
+        },
+      });
+
+      return { conversation: updatedConversation, message };
+    });
+  }
+
+  async reopenConversation(userId: number, conversationId: number) {
+    await this.chatAccess.assertCanManage(userId, conversationId);
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT "id"
+        FROM "Conversation"
+        WHERE "id" = ${conversationId}
+        FOR UPDATE
+      `;
+
+      const conversation = await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: {
+          id: true,
+          status: true,
+          messageSeq: true,
+        },
+      });
+
+      if (!conversation) {
+        throw new NotFoundException('Conversation not found');
+      }
+
+      if (conversation.status !== ConversationStatus.CLOSED) {
+        throw new ConflictException('Conversation is already open');
+      }
+
+      const now = new Date();
+      const nextSeq = conversation.messageSeq + 1;
+
+      const updatedConversation = await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          status: ConversationStatus.OPEN,
+          closedAt: null,
+          closedById: null,
+          closeReason: null,
+          reopenedAt: now,
+          messageSeq: nextSeq,
+          lastMessageAt: now,
+        },
+      });
+
+      const message = await tx.message.create({
+        data: {
+          conversationId,
+          seq: nextSeq,
+          type: MessageType.SYSTEM,
+          body: 'تم إعادة فتح المحادثة بواسطة الإدارة.',
+        },
+      });
+
+      return { conversation: updatedConversation, message };
+    });
+  }
+
 }
