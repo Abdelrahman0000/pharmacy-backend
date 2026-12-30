@@ -151,8 +151,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   async publishQueueUpdateForConversation(conversationId: number, update: unknown) {
-    if (!this.server) return;
-    const conversation = await this.prisma.conversation.findUnique({
+    try {
+      if (!this.server) return;
+      const conversation = await this.prisma.conversation.findUnique({
       where: { id: conversationId },
       select: { branchId: true },
     });
@@ -161,12 +162,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         conversationId,
         update,
       });
+      }
+    } catch {
+      return;
     }
   }
 
   private async emitToBranchQueue(branchId: number, event: string, payload: unknown) {
-    if (!this.server) return;
-    const room = this.branchRoomName(branchId);
+    try {
+      if (!this.server) return;
+      const room = this.branchRoomName(branchId);
     const sockets = await this.server.in(room).fetchSockets();
     await Promise.all(sockets.map(async (socket) => {
       try {
@@ -176,7 +181,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         socket.emit('chat:access-revoked', { branchId });
       }
     }));
-    this.server.to(room).emit(event, payload);
+      this.server.to(room).emit(event, payload);
+    } catch {
+      return;
+    }
   }
   async publishMessage(conversationId: number, message: unknown) {
     try {
