@@ -936,8 +936,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
     return assignment;
   });
-    await this.chatGateway.refreshConversationAccess(conversationId);
-    this.chatGateway.publishAssignmentChanged(conversationId, result);
+    if (await this.chatGateway.refreshConversationAccess(conversationId)) {
+      this.chatGateway.publishAssignmentChanged(conversationId, result);
+    }
     await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
@@ -1102,8 +1103,9 @@ async assignConversation(
 
     return assignment;
   });
-    await this.chatGateway.refreshConversationAccess(conversationId);
-    this.chatGateway.publishAssignmentChanged(conversationId, result);
+    if (await this.chatGateway.refreshConversationAccess(conversationId)) {
+      this.chatGateway.publishAssignmentChanged(conversationId, result);
+    }
     await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
@@ -1201,8 +1203,9 @@ async unassignConversation(userId: number, conversationId: number) {
 
     return updatedConversation;
   });
-    await this.chatGateway.refreshConversationAccess(conversationId);
-    this.chatGateway.publishAssignmentChanged(conversationId, result);
+    if (await this.chatGateway.refreshConversationAccess(conversationId)) {
+      this.chatGateway.publishAssignmentChanged(conversationId, result);
+    }
     await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
