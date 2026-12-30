@@ -1108,6 +1108,7 @@ async unassignConversation(userId: number, conversationId: number) {
           id: true,
           status: true,
           messageSeq: true,
+          reopenedAt: true,
           order: {
             select: {
               deliveredAt: true,
@@ -1116,16 +1117,19 @@ async unassignConversation(userId: number, conversationId: number) {
         },
       });
 
+      const completionAt =
+        conversation?.reopenedAt ?? conversation?.order?.deliveredAt;
+
       if (
         !conversation ||
         conversation.status !== ConversationStatus.OPEN ||
-        !conversation.order?.deliveredAt
+        !completionAt
       ) {
         return;
       }
 
       const closeAt = new Date(
-        conversation.order.deliveredAt.getTime() +
+        completionAt.getTime() +
           autoCloseDays * 24 * 60 * 60 * 1000,
       );
 
