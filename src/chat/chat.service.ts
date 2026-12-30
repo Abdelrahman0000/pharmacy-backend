@@ -297,7 +297,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
  async createForOrder(userId: number, orderId: number) {
     await this.assertActorRoute(userId, false);
     const order = await this.prisma.order.findFirst({
-      where: { id: orderId, userId },
+      where: { id: orderId, userId, branch: { isActive: true } },
       select: { id: true, branchId: true, deliveredAt: true, cancelledAt: true },
     });
 
