@@ -442,7 +442,23 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
             clientMessageId,
           },
         },
+        include: {
+          sender: { select: { id: true, name: true } },
+          attachments: {
+            where: { status: AttachmentStatus.ATTACHED },
+            select: { id: true, originalName: true, mimeType: true, sizeBytes: true },
+          },
+        },
       });
+
+      if (existingMessage) {
+        shouldBroadcast = false;
+        shouldBroadcastQueueUpdate = false;
+        if (existingMessage.senderId !== userId) {
+          throw new ConflictException('clientMessageId has already been used');
+        }
+        return existingMessage;
+      }
 
       if (attachmentIds.length > 4 || new Set(attachmentIds).size !== attachmentIds.length) {
         throw new BadRequestException('A message can contain up to four unique attachments');
@@ -473,18 +489,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         : [];
       if (pendingAttachments.length !== attachmentIds.length) {
         throw new ConflictException('One or more attachments are invalid or already used');
-      }
-
-      if (existingMessage) {
-        shouldBroadcast = false;
-        shouldBroadcastQueueUpdate = false;
-        if (existingMessage.senderId !== userId) {
-          throw new ConflictException(
-            'clientMessageId has already been used',
-          );
-        }
-
-        return existingMessage;
       }
 
       let nextSeq = conversation.messageSeq + 1;
