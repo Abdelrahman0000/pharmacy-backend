@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Body,
   Get,
   Param,
   ParseIntPipe,
