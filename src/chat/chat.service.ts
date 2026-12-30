@@ -118,44 +118,73 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  const customer = await this.isCustomer(userId);
+  const context = await this.chatAccess.getConversationListContext(userId);
+  const customer = context.roleName === ROLE_NAMES.CUSTOMER;
   if (staffOnly === customer) {
     throw new ForbiddenException('This conversation list route is not available for your role');
   }
   if (customer && (filters.assigned !== undefined || filters.branchId !== undefined || filters.unreadOnly)) {
     throw new BadRequestException('Staff conversation filters are not available to customers');
   }
-  const scope = await this.chatAccess.getConversationListScope(userId);
+  const scope = context.where;
   const conditions: Prisma.ConversationWhereInput[] = [scope];
   if (filters.status !== undefined) conditions.push({ status: filters.status });
   if (filters.orderId !== undefined) conditions.push({ orderId: filters.orderId });
   if (!customer && filters.branchId !== undefined) conditions.push({ branchId: filters.branchId });
   if (!customer && filters.assigned === 'me') conditions.push({ assignedEmployeeId: userId });
   if (!customer && filters.assigned === 'unassigned') conditions.push({ assignedEmployeeId: null });
+  let unreadPageIds: number[] | undefined;
+  let unreadTotal: number | undefined;
   if (!customer && filters.unreadOnly) {
-    const scopedIds = await this.prisma.conversation.findMany({
-      where: { AND: conditions },
-      select: { id: true },
-    });
-    const unreadRows = scopedIds.length > 0
-      ? await this.prisma.$queryRaw<Array<{ id: number }>>`
-          SELECT c."id"
-          FROM "Conversation" c
-          LEFT JOIN "ConversationReadState" r
-            ON r."conversationId" = c."id" AND r."userId" = ${userId}
-          WHERE c."id" IN (${Prisma.join(scopedIds.map((conversation) => conversation.id))})
-            AND c."messageSeq" > COALESCE(r."lastReadSeq", 0)
-        `
-      : [];
-    conditions.push({ id: { in: unreadRows.map((row) => row.id) } });
+    const sqlConditions: Prisma.Sql[] = [];
+    if (context.roleName === ROLE_NAMES.COMPANY_OWNER) {
+      sqlConditions.push(Prisma.sql`b."isActive" = true`);
+    } else if (context.branchIds.length > 0) {
+      sqlConditions.push(Prisma.sql`c."branchId" IN (${Prisma.join(context.branchIds)})`);
+    }
+    if (context.roleName === ROLE_NAMES.EMPLOYEE) {
+      sqlConditions.push(Prisma.sql`(c."assignedEmployeeId" = ${userId} OR c."assignedEmployeeId" IS NULL)`);
+    }
+    if (filters.status !== undefined) sqlConditions.push(Prisma.sql`c."status" = ${filters.status}::"ConversationStatus"`);
+    if (filters.orderId !== undefined) sqlConditions.push(Prisma.sql`c."orderId" = ${filters.orderId}`);
+    if (filters.branchId !== undefined) sqlConditions.push(Prisma.sql`c."branchId" = ${filters.branchId}`);
+    if (filters.assigned === 'me') sqlConditions.push(Prisma.sql`c."assignedEmployeeId" = ${userId}`);
+    if (filters.assigned === 'unassigned') sqlConditions.push(Prisma.sql`c."assignedEmployeeId" IS NULL`);
+    sqlConditions.push(Prisma.sql`c."messageSeq" > COALESCE(r."lastReadSeq", 0)`);
+    const fromSql = Prisma.sql`
+      FROM "Conversation" c
+      INNER JOIN "Branch" b ON b."id" = c."branchId"
+      LEFT JOIN "ConversationReadState" r
+        ON r."conversationId" = c."id" AND r."userId" = ${userId}
+    `;
+    const whereSql = sqlConditions.length > 0 ? Prisma.join(sqlConditions, ' AND ') : Prisma.sql`TRUE`;
+    if (context.roleName !== ROLE_NAMES.COMPANY_OWNER && context.branchIds.length === 0) {
+      unreadPageIds = [];
+      unreadTotal = 0;
+    } else {
+      const [pageRows, countRows] = await Promise.all([
+        this.prisma.$queryRaw<Array<{ id: number }>>`
+          SELECT c."id" ${fromSql}
+          WHERE ${whereSql}
+          ORDER BY c."lastMessageAt" DESC, c."createdAt" DESC
+          LIMIT ${limit} OFFSET ${(page - 1) * limit}
+        `,
+        this.prisma.$queryRaw<Array<{ total: bigint }>>`
+          SELECT COUNT(*) AS total ${fromSql}
+          WHERE ${whereSql}
+        `,
+      ]);
+      unreadPageIds = pageRows.map((row) => row.id);
+      unreadTotal = Number(countRows[0]?.total ?? 0);
+    }
+    conditions.push({ id: { in: unreadPageIds } });
   }
   const where: Prisma.ConversationWhereInput = { AND: conditions };
 
   const [conversations, total] = await Promise.all([
     this.prisma.conversation.findMany({
       where,
-      skip: (page - 1) * limit,
-      take: limit,
+      ...(unreadPageIds === undefined ? { skip: (page - 1) * limit, take: limit } : {}),
       orderBy: [
         { lastMessageAt: 'desc' },
         { createdAt: 'desc' },
@@ -213,7 +242,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         },
       },
     }),
-    this.prisma.conversation.count({ where }),
+    unreadTotal === undefined ? this.prisma.conversation.count({ where }) : Promise.resolve(unreadTotal),
   ]);
 
   const data = conversations.map((conversation) => ({
