@@ -577,25 +577,37 @@ export class ChatService {
           readStates.map((state) => [state.userId, state.lastReadSeq]),
         );
 
-        await tx.notification.createMany({
-          data: recipientIds.map((recipientId) => {
-            const unreadBatchStart =
-              (lastReadSeqByUser.get(recipientId) ?? 0) + 1;
+        const notificationDrafts = [];
 
-            return {
-              userId: recipientId,
-              orderId: conversation.orderId,
-              type: 'CHAT_MESSAGE',
-              title: 'New chat message',
-              body: 'You have a new message in a conversation.',
-              dedupeKey: [
-                'chat',
-                conversationId,
-                recipientId,
-                unreadBatchStart,
-              ].join(':'),
-            };
-          }),
+        for (const recipientId of recipientIds) {
+          const lastReadSeq = lastReadSeqByUser.get(recipientId) ?? 0;
+          const firstUnreadMessage = await tx.message.findFirst({
+            where: {
+              conversationId,
+              seq: { gt: lastReadSeq },
+              senderId: { not: recipientId },
+            },
+            orderBy: { seq: 'asc' },
+            select: { seq: true },
+          });
+
+          notificationDrafts.push({
+            userId: recipientId,
+            orderId: conversation.orderId,
+            type: 'CHAT_MESSAGE',
+            title: 'New chat message',
+            body: 'You have a new message in a conversation.',
+            dedupeKey: [
+              'chat',
+              conversationId,
+              recipientId,
+              firstUnreadMessage?.seq ?? nextSeq,
+            ].join(':'),
+          });
+        }
+
+        await tx.notification.createMany({
+          data: notificationDrafts,
           skipDuplicates: true,
         });
       }
