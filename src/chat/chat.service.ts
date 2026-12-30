@@ -287,11 +287,9 @@ export class ChatService {
     beforeSeq?: number,
     limit = 30,
   ) {
+    await this.chatAccess.assertCanView(userId, conversationId);
     await this.closeExpiredConversation(conversationId);
-    await this.chatAccess.assertCanView(
-      userId,
-      conversationId,
-    );
+    await this.chatAccess.assertCanView(userId, conversationId);
 
     if (afterSeq !== undefined && beforeSeq !== undefined) {
       throw new BadRequestException(
@@ -373,11 +371,9 @@ export class ChatService {
     body: string,
     clientMessageId: string,
   ) {
+    await this.chatAccess.assertCanReply(userId, conversationId);
     await this.closeExpiredConversation(conversationId);
-    await this.chatAccess.assertCanReply(
-      userId,
-      conversationId,
-    );
+    await this.chatAccess.assertCanReply(userId, conversationId);
 
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
