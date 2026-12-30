@@ -1411,7 +1411,7 @@ async unassignConversation(userId: number, conversationId: number) {
       },
     });
 
-    const allowedRoles = permissionCode === 'MANAGE_CHATS'
+    const allowedRoles: string[] = permissionCode === 'MANAGE_CHATS'
       ? [ROLE_NAMES.BRANCH_MANAGER, ROLE_NAMES.MULTI_BRANCH_MANAGER, ROLE_NAMES.COMPANY_OWNER]
       : [ROLE_NAMES.EMPLOYEE, ROLE_NAMES.BRANCH_MANAGER, ROLE_NAMES.MULTI_BRANCH_MANAGER, ROLE_NAMES.COMPANY_OWNER];
 
