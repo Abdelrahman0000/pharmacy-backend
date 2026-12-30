@@ -956,6 +956,21 @@ async assignConversation(
       );
     }
 
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "User"
+      WHERE "id" = ${employeeId}
+      FOR UPDATE
+    `;
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "UserBranch"
+      WHERE "userId" = ${employeeId}
+        AND "branchId" = ${conversation.branchId}
+        AND "endedAt" IS NULL
+      FOR UPDATE
+    `;
+
     const employee = await tx.user.findFirst({
       where: {
         id: employeeId,
