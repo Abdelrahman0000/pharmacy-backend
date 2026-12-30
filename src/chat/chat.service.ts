@@ -866,7 +866,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   async claimConversation(userId: number, conversationId: number) {
   await this.chatAccess.assertCanClaim(userId, conversationId);
 
-  return this.prisma.$transaction(async (tx) => {
+  const result = await this.prisma.$transaction(async (tx) => {
     const initialConversation = await tx.conversation.findUnique({
       where: { id: conversationId },
       select: { branchId: true },
@@ -933,6 +933,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
     return assignment;
   });
+    await this.chatGateway.refreshConversationAccess(conversationId);
+    this.chatGateway.publishAssignmentChanged(conversationId, result);
+    return result;
 }
 async assignConversation(
   userId: number,
@@ -941,7 +944,7 @@ async assignConversation(
 ) {
   await this.chatAccess.assertCanManage(userId, conversationId);
 
-  return this.prisma.$transaction(async (tx) => {
+  const result = await this.prisma.$transaction(async (tx) => {
     const initialConversation = await tx.conversation.findUnique({
       where: { id: conversationId },
       select: { branchId: true },
@@ -1095,11 +1098,14 @@ async assignConversation(
 
     return assignment;
   });
+    await this.chatGateway.refreshConversationAccess(conversationId);
+    this.chatGateway.publishAssignmentChanged(conversationId, result);
+    return result;
 }
 async unassignConversation(userId: number, conversationId: number) {
   await this.chatAccess.assertCanManage(userId, conversationId);
 
-  return this.prisma.$transaction(async (tx) => {
+  const result = await this.prisma.$transaction(async (tx) => {
     const initialConversation = await tx.conversation.findUnique({
       where: { id: conversationId },
       select: { branchId: true },
@@ -1190,12 +1196,15 @@ async unassignConversation(userId: number, conversationId: number) {
 
     return updatedConversation;
   });
+    await this.chatGateway.refreshConversationAccess(conversationId);
+    this.chatGateway.publishAssignmentChanged(conversationId, result);
+    return result;
 }
 
   async closeConversation(userId: number, conversationId: number) {
     await this.chatAccess.assertCanManage(userId, conversationId);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const initialConversation = await tx.conversation.findUnique({
       where: { id: conversationId },
       select: { branchId: true },
@@ -1259,12 +1268,14 @@ async unassignConversation(userId: number, conversationId: number) {
 
       return { conversation: updatedConversation, message };
     });
+    this.chatGateway.publishMessage(conversationId, result.message);
+    return result;
   }
 
   async reopenConversation(userId: number, conversationId: number) {
     await this.chatAccess.assertCanManage(userId, conversationId);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const initialConversation = await tx.conversation.findUnique({
       where: { id: conversationId },
       select: { branchId: true },
@@ -1329,6 +1340,8 @@ async unassignConversation(userId: number, conversationId: number) {
 
       return { conversation: updatedConversation, message };
     });
+    this.chatGateway.publishMessage(conversationId, result.message);
+    return result;
   }
 
 
