@@ -8,6 +8,7 @@ import {
   Query,
   UseGuards,
   Body,
+  Patch
 } from '@nestjs/common';
 import { GetConversationsQueryDto } from './dto/get-conversations-query.dto.js';
 import { Request } from 'express';
@@ -69,6 +70,16 @@ getConversations(
     req.user.userId,
     query.page,
     query.limit,
+  );
+}
+@Patch('conversations/:conversationId/read')
+markAsRead(
+  @Req() req: AuthenticatedRequest,
+  @Param('conversationId', ParseIntPipe) conversationId: number,
+) {
+  return this.chatService.markAsRead(
+    req.user.userId,
+    conversationId,
   );
 }
 }

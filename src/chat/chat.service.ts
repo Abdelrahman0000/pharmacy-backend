@@ -20,124 +20,144 @@ export class ChatService {
     private readonly chatAccess: ChatAccessService,
   ) {}
 
-  async getConversations(
-    userId: number,
-    page = 1,
-    limit = 20,
+ async getConversations(
+  userId: number,
+  page = 1,
+  limit = 20,
+) {
+  if (
+    !Number.isInteger(page) ||
+    page < 1 ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100
   ) {
-    if (
-      !Number.isInteger(page) ||
-      page < 1 ||
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > 100
-    ) {
-      throw new BadRequestException(
-        'Invalid pagination parameters',
-      );
-    }
+    throw new BadRequestException(
+      'Invalid pagination parameters',
+    );
+  }
 
-    const where =
-      await this.chatAccess.getConversationListScope(userId);
+  const where =
+    await this.chatAccess.getConversationListScope(userId);
 
-    const [conversations, total] = await Promise.all([
-      this.prisma.conversation.findMany({
-        where,
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: [
-          { lastMessageAt: 'desc' },
-          { createdAt: 'desc' },
-        ],
-        include: {
-          customer: {
-            select: {
-              id: true,
-              name: true,
-            },
+  const [conversations, total] = await Promise.all([
+    this.prisma.conversation.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: [
+        { lastMessageAt: 'desc' },
+        { createdAt: 'desc' },
+      ],
+      include: {
+        customer: {
+          select: {
+            id: true,
+            name: true,
           },
-          branch: {
-            select: {
-              id: true,
-              name: true,
-            },
+        },
+        branch: {
+          select: {
+            id: true,
+            name: true,
           },
-          assignedEmployee: {
-            select: {
-              id: true,
-              name: true,
-            },
+        },
+        assignedEmployee: {
+          select: {
+            id: true,
+            name: true,
           },
-          order: {
-            select: {
-              id: true,
-            },
+        },
+        order: {
+          select: {
+            id: true,
           },
-          messages: {
-            take: 1,
-            orderBy: {
-              seq: 'desc',
-            },
-            include: {
-              sender: {
-                select: {
-                  id: true,
-                  name: true,
-                },
+        },
+        messages: {
+          take: 1,
+          orderBy: {
+            seq: 'desc',
+          },
+          include: {
+            sender: {
+              select: {
+                id: true,
+                name: true,
               },
             },
           },
-          readStates: {
-            where: {
-              userId,
-            },
-            select: {
-              lastReadSeq: true,
-            },
+        },
+        readStates: {
+          where: {
+            userId,
           },
-          _count: {
-            select: {
-              messages: true,
-            },
+          select: {
+            lastReadSeq: true,
           },
         },
-      }),
-      this.prisma.conversation.count({ where }),
-    ]);
-
-    const data = conversations.map((conversation) => {
-      const lastReadSeq =
-        conversation.readStates[0]?.lastReadSeq ?? 0;
-
-      return {
-        id: conversation.id,
-        orderId: conversation.orderId,
-        customer: conversation.customer,
-        branch: conversation.branch,
-        assignedEmployee: conversation.assignedEmployee,
-        status: conversation.status,
-        messageSeq: conversation.messageSeq,
-        lastMessageAt: conversation.lastMessageAt,
-        createdAt: conversation.createdAt,
-        latestMessage: conversation.messages[0] ?? null,
-        unreadCount: Math.max(
-          0,
-          conversation.messageSeq - lastReadSeq,
-        ),
-        messagesCount: conversation._count.messages,
-      };
-    });
-
-    return {
-      data,
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
+        _count: {
+          select: {
+            messages: true,
+          },
+        },
       },
-    };
-  }
+    }),
+    this.prisma.conversation.count({ where }),
+  ]);
+
+  const unreadCounts =
+    conversations.length > 0
+      ? await this.prisma.message.groupBy({
+          by: ['conversationId'],
+          where: {
+            OR: conversations.map((conversation) => ({
+              conversationId: conversation.id,
+              seq: {
+                gt: conversation.readStates[0]?.lastReadSeq ?? 0,
+              },
+              senderId: {
+                not: userId,
+              },
+            })),
+          },
+          _count: {
+            _all: true,
+          },
+        })
+      : [];
+
+  const unreadCountsMap = new Map(
+    unreadCounts.map((item) => [
+      item.conversationId,
+      item._count._all,
+    ]),
+  );
+
+  const data = conversations.map((conversation) => ({
+    id: conversation.id,
+    orderId: conversation.orderId,
+    customer: conversation.customer,
+    branch: conversation.branch,
+    assignedEmployee: conversation.assignedEmployee,
+    status: conversation.status,
+    messageSeq: conversation.messageSeq,
+    lastMessageAt: conversation.lastMessageAt,
+    createdAt: conversation.createdAt,
+    latestMessage: conversation.messages[0] ?? null,
+    unreadCount: unreadCountsMap.get(conversation.id) ?? 0,
+    messagesCount: conversation._count.messages,
+  }));
+
+  return {
+    data,
+    meta: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+}
 
   async createForOrder(userId: number, orderId: number) {
     const order = await this.prisma.order.findFirst({
@@ -372,4 +392,53 @@ export class ChatService {
       });
     });
   }
+
+  async markAsRead(userId: number, conversationId: number) {
+  await this.chatAccess.assertCanView(userId, conversationId);
+
+  return this.prisma.$transaction(async (tx) => {
+    const conversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        messageSeq: true,
+      },
+    });
+
+    if (!conversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+
+    const [readState] = await tx.$queryRaw<
+      Array<{
+        conversationId: number;
+        userId: number;
+        lastReadSeq: number;
+        updatedAt: Date;
+      }>
+    >`
+      INSERT INTO "ConversationReadState"
+        ("conversationId", "userId", "lastReadSeq", "updatedAt")
+      VALUES (
+        ${conversationId},
+        ${userId},
+        ${conversation.messageSeq},
+        NOW()
+      )
+      ON CONFLICT ("conversationId", "userId")
+      DO UPDATE SET
+        "lastReadSeq" = GREATEST(
+          "ConversationReadState"."lastReadSeq",
+          EXCLUDED."lastReadSeq"
+        ),
+        "updatedAt" = NOW()
+      RETURNING
+        "conversationId",
+        "userId",
+        "lastReadSeq",
+        "updatedAt"
+    `;
+
+    return readState;
+  });
+}
 }
