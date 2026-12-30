@@ -386,14 +386,16 @@ Messages are ordered by a per-conversation sequence and accept a UUID `clientMes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/chat/orders/:orderId` | Create or return the conversation for an owned order |
-| GET | `/chat/conversations` | List conversations visible to the authenticated user |
+| POST | `/chat/orders/:orderId/conversation` | Create or return the conversation for an owned order |
+| GET | `/chat/conversations` | List the customer's conversations (`status`, `orderId`, `page`, `limit`) |
+| GET | `/chat/conversations/:conversationId` | Read customer-safe conversation and order details |
 | GET | `/chat/conversations/:conversationId/messages` | Read messages using `afterSeq` or `beforeSeq` |
 | POST | `/chat/conversations/:conversationId/messages` | Send a text or attachment-only message |
 | PATCH | `/chat/conversations/:conversationId/read` | Advance the read cursor with optional `upToSeq` |
 | POST | `/chat/conversations/:conversationId/attachments` | Upload one private attachment (multipart field `file`) |
 | GET | `/chat/attachments/:attachmentId` | Download an attached file after access checks |
-| GET | `/chat/staff/conversations` | List branch staff conversations |
+| GET | `/chat/staff/conversations` | List staff conversations (`status`, `assigned=me\|unassigned\|any`, `branchId`, `unreadOnly`, `page`, `limit`) |
+| GET | `/chat/staff/conversations/:conversationId` | Read staff conversation, customer basics, and order details |
 | GET | `/chat/staff/conversations/:conversationId/messages` | Read staff conversation messages |
 | POST | `/chat/staff/conversations/:conversationId/messages` | Staff reply |
 | PATCH | `/chat/staff/conversations/:conversationId/claim` | Claim an unassigned conversation |
@@ -403,6 +405,8 @@ Messages are ordered by a per-conversation sequence and accept a UUID `clientMes
 | PATCH | `/chat/staff/conversations/:conversationId/reopen` | Manager reopens a conversation |
 | POST | `/chat/staff/conversations/:conversationId/attachments` | Upload a staff attachment |
 | GET | `/chat/staff/attachments/:attachmentId` | Download an attached file as staff |
+
+Customer and staff routes are role-separated. Customer list filters are `status` and `orderId`; staff list filters are `status`, `assigned`, `branchId`, and `unreadOnly`.
 
 Messages accept `body` (up to 2,000 characters), `clientMessageId` (UUID), and optional `attachmentIds` (up to four). A message must contain text or at least one attachment. Uploads are limited to 5 MB and are validated from their file signatures; supported formats are PDF, JPEG, PNG, and WebP. SVG is not accepted. Pending uploads are single-use and are cleaned up after 24 hours.
 
