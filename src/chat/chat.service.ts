@@ -164,51 +164,110 @@ export class ChatService {
 
   async createForOrder(userId: number, orderId: number) {
     const order = await this.prisma.order.findFirst({
-      where: {
-        id: orderId,
-        userId,
-      },
-      select: {
-        id: true,
-        branchId: true,
-      },
+      where: { id: orderId, userId },
+      select: { id: true, branchId: true },
     });
 
     if (!order) {
       throw new NotFoundException('Order not found');
     }
 
-    const existingConversation =
-      await this.prisma.conversation.findUnique({
-        where: {
-          orderId: order.id,
-        },
-      });
+    const existingConversation = await this.prisma.conversation.findUnique({
+      where: { orderId: order.id },
+    });
 
     if (existingConversation) {
       return existingConversation;
     }
 
     try {
-      return await this.prisma.conversation.create({
-        data: {
-          orderId: order.id,
-          customerId: userId,
-          branchId: order.branchId,
-          status: ConversationStatus.OPEN,
-        },
+      return await this.prisma.$transaction(async (tx) => {
+        const conversation = await tx.conversation.create({
+          data: {
+            orderId: order.id,
+            customerId: userId,
+            branchId: order.branchId,
+            status: ConversationStatus.OPEN,
+          },
+        });
+
+        const recipients = await tx.user.findMany({
+          where: {
+            isActive: true,
+            id: { not: userId },
+            role: {
+              isActive: true,
+              name: {
+                in: [
+                  ROLE_NAMES.EMPLOYEE,
+                  ROLE_NAMES.BRANCH_MANAGER,
+                  ROLE_NAMES.MULTI_BRANCH_MANAGER,
+                ],
+              },
+            },
+            OR: [
+              {
+                role: { name: ROLE_NAMES.EMPLOYEE },
+                branches: {
+                  some: {
+                    branchId: order.branchId,
+                    endedAt: null,
+                    isOnDuty: true,
+                    branch: { isActive: true },
+                  },
+                },
+              },
+              {
+                role: {
+                  name: {
+                    in: [
+                      ROLE_NAMES.BRANCH_MANAGER,
+                      ROLE_NAMES.MULTI_BRANCH_MANAGER,
+                    ],
+                  },
+                },
+                branches: {
+                  some: {
+                    branchId: order.branchId,
+                    endedAt: null,
+                    branch: { isActive: true },
+                  },
+                },
+              },
+            ],
+          },
+          select: { id: true },
+        });
+
+        if (recipients.length > 0) {
+          await tx.notification.createMany({
+            data: recipients.map((recipient) => ({
+              userId: recipient.id,
+              orderId: order.id,
+              type: 'CHAT_NEW_CONVERSATION',
+              title: 'New customer conversation',
+              body: 'A customer started a conversation for an order in your branch.',
+              dedupeKey: [
+                'chat',
+                conversation.id,
+                'created',
+                recipient.id,
+              ].join(':'),
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        return conversation;
       });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const conversation =
-          await this.prisma.conversation.findUnique({
-            where: {
-              orderId: order.id,
-            },
-          });
+        const conversation = await this.prisma.conversation.findUnique({
+          where: { orderId: order.id },
+        });
 
         if (conversation) {
           return conversation;
