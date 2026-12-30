@@ -467,6 +467,16 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       if (!body?.trim() && attachmentIds.length === 0) {
         throw new BadRequestException('A message must contain text or an attachment');
       }
+      for (const attachmentId of attachmentIds) {
+        await tx.$queryRaw`
+          SELECT "id"
+          FROM "MessageAttachment"
+          WHERE "id" = ${attachmentId}
+            AND "conversationId" = ${conversationId}
+            AND "uploadedById" = ${userId}
+          FOR UPDATE
+        `;
+      }
       const pendingAttachments = attachmentIds.length > 0
         ? await tx.messageAttachment.findMany({
             where: {
@@ -677,7 +687,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (attachmentIds.length > 0) {
-        await tx.messageAttachment.updateMany({
+        const attached = await tx.messageAttachment.updateMany({
           where: {
             id: { in: attachmentIds },
             conversationId,
@@ -690,6 +700,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
             attachedAt: now,
           },
         });
+        if (attached.count !== attachmentIds.length) {
+          throw new ConflictException('One or more attachments could not be attached');
+        }
       }
 
       return tx.message.findUnique({
