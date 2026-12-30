@@ -814,7 +814,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanView(userId, conversationId);
 
-    return this.prisma.$transaction(async (tx) => {
+    const readState = await this.prisma.$transaction(async (tx) => {
       const conversation = await tx.conversation.findUnique({
         where: { id: conversationId },
         select: { messageSeq: true },
@@ -861,8 +861,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
       return readState;
     });
+    this.chatGateway.publishReadState(conversationId, readState);
+    return readState;
   }
-
   async claimConversation(userId: number, conversationId: number) {
   await this.chatAccess.assertCanClaim(userId, conversationId);
 
