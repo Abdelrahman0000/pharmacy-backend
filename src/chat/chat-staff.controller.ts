@@ -51,6 +51,7 @@ export class ChatStaffController {
         unreadOnly: query.unreadOnly,
         orderId: query.orderId,
       },
+      true,
     );
   }
 
@@ -73,6 +74,7 @@ export class ChatStaffController {
       query.afterSeq,
       query.beforeSeq,
       query.limit,
+      true,
     );
   }
 
@@ -88,6 +90,7 @@ export class ChatStaffController {
       dto.body,
       dto.clientMessageId,
       dto.attachmentIds,
+      true,
     );
   }
 
@@ -101,6 +104,7 @@ export class ChatStaffController {
       req.user.userId,
       conversationId,
       dto.upToSeq,
+      true,
     );
   }
 
@@ -156,7 +160,7 @@ export class ChatStaffController {
     @Param('conversationId', ParseIntPipe) conversationId: number,
     @UploadedFile() file: { buffer: Buffer; originalname: string; size: number },
   ) {
-    return this.chatService.uploadAttachment(req.user.userId, conversationId, file);
+    return this.chatService.uploadAttachment(req.user.userId, conversationId, file, true);
   }
 
   @Get('attachments/:attachmentId')
@@ -165,7 +169,7 @@ export class ChatStaffController {
     @Param('attachmentId', ParseIntPipe) attachmentId: number,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const attachment = await this.chatService.getAttachment(req.user.userId, attachmentId);
+    const attachment = await this.chatService.getAttachment(req.user.userId, attachmentId, true);
     response.setHeader('Content-Type', attachment.mimeType);
     response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(attachment.originalName)}`);
     response.setHeader('X-Content-Type-Options', 'nosniff');
