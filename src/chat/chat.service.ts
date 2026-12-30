@@ -710,7 +710,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     conversationId: number,
     file: { buffer: Buffer; originalname: string; size: number },
   ) {
-    if (!file?.buffer?.length || file.size > 5 * 1024 * 1024) {
+    if (!file?.buffer?.length || file.buffer.length > 5 * 1024 * 1024 || file.size !== file.buffer.length) {
       throw new BadRequestException('Attachment must be a non-empty file no larger than 5 MB');
     }
     await this.chatAccess.assertCanReply(userId, conversationId);
@@ -729,7 +729,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     const storageKey = await this.chatStorage.save(file.buffer, mimeType);
     try {
       const originalName = (file.originalname.split(/[\\/]/).pop() || 'attachment')
-        .replace(/[\\u0000-\\u001f\\u007f]/g, '')
+        .replace(/[\x00-\x1f\x7f]/g, '')
         .slice(0, 255);
       return await this.prisma.messageAttachment.create({
         data: {
