@@ -730,9 +730,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     });
     if (shouldBroadcast) {
       if (managerJoinedMessage) {
-        this.chatGateway.publishMessage(conversationId, managerJoinedMessage);
+        await this.chatGateway.publishMessage(conversationId, managerJoinedMessage);
       }
-      this.chatGateway.publishMessage(conversationId, message);
+      await this.chatGateway.publishMessage(conversationId, message);
     }
     return message;
   }
@@ -863,7 +863,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
       return readState;
     });
-    this.chatGateway.publishReadState(conversationId, readState);
+    await this.chatGateway.publishReadState(conversationId, readState);
     return readState;
   }
   async claimConversation(userId: number, conversationId: number) {
@@ -1274,7 +1274,7 @@ async unassignConversation(userId: number, conversationId: number) {
 
       return { conversation: updatedConversation, message };
     });
-    this.chatGateway.publishMessage(conversationId, result.message);
+    await this.chatGateway.publishMessage(conversationId, result.message);
     return result;
   }
 
@@ -1346,7 +1346,7 @@ async unassignConversation(userId: number, conversationId: number) {
 
       return { conversation: updatedConversation, message };
     });
-    this.chatGateway.publishMessage(conversationId, result.message);
+    await this.chatGateway.publishMessage(conversationId, result.message);
     return result;
   }
 
@@ -1452,7 +1452,7 @@ async unassignConversation(userId: number, conversationId: number) {
       });
     });
     if (closedMessage) {
-      this.chatGateway.publishMessage(conversationId, closedMessage);
+      await this.chatGateway.publishMessage(conversationId, closedMessage);
     }
   }
   private async assertStaffMutationAccessInTransaction(
