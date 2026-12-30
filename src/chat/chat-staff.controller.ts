@@ -44,9 +44,23 @@ export class ChatStaffController {
       req.user.userId,
       query.page,
       query.limit,
+      {
+        status: query.status,
+        assigned: query.assigned,
+        branchId: query.branchId,
+        unreadOnly: query.unreadOnly,
+        orderId: query.orderId,
+      },
     );
   }
 
+  @Get('conversations/:conversationId')
+  getConversation(
+    @Req() req: AuthenticatedRequest,
+    @Param('conversationId', ParseIntPipe) conversationId: number,
+  ) {
+    return this.chatService.getConversation(req.user.userId, conversationId, true);
+  }
   @Get('conversations/:conversationId/messages')
   getMessages(
     @Req() req: AuthenticatedRequest,
