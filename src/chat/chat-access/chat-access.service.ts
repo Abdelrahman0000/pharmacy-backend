@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-
 import { ROLE_NAMES } from '../../auth/role-names.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import {
@@ -13,6 +12,19 @@ import {
 } from '../../generated/prisma/client.js';
 
 type ChatPermission = 'VIEW_CHATS' | 'REPLY_CHATS' | 'MANAGE_CHATS';
+
+const STAFF_ROLES: string[] = [
+  ROLE_NAMES.EMPLOYEE,
+  ROLE_NAMES.BRANCH_MANAGER,
+  ROLE_NAMES.MULTI_BRANCH_MANAGER,
+  ROLE_NAMES.COMPANY_OWNER,
+];
+
+const MANAGEMENT_ROLES: string[] = [
+  ROLE_NAMES.BRANCH_MANAGER,
+  ROLE_NAMES.MULTI_BRANCH_MANAGER,
+  ROLE_NAMES.COMPANY_OWNER,
+];
 
 @Injectable()
 export class ChatAccessService {
@@ -29,149 +41,84 @@ export class ChatAccessService {
   async assertCanManage(userId: number, conversationId: number) {
     return this.authorize(userId, conversationId, 'MANAGE_CHATS');
   }
-async assertCanClaim(userId: number, conversationId: number) {
-  const conversation = await this.authorize(
-    userId,
-    conversationId,
-    'REPLY_CHATS',
-    true,
-  );
 
-  const actor = await this.prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      role: {
-        select: {
-          name: true,
-        },
-      },
-    },
-  });
-
-  const staffRoles: string[] = [
-  ROLE_NAMES.EMPLOYEE,
-  ROLE_NAMES.BRANCH_MANAGER,
-  ROLE_NAMES.MULTI_BRANCH_MANAGER,
-  ROLE_NAMES.COMPANY_OWNER,
-];
-  if (!actor || !staffRoles.includes(actor.role.name)) {
-    throw new ForbiddenException(
-      'Only branch staff can claim conversations',
-    );
+  async assertCanClaim(userId: number, conversationId: number) {
+    return this.authorize(userId, conversationId, 'REPLY_CHATS', true, true);
   }
 
-  return conversation;
-}
- async getConversationListScope(
-  userId: number,
-): Promise<Prisma.ConversationWhereInput> {
-  const actor = await this.prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      id: true,
-      roleId: true,
-      isActive: true,
-      role: {
-        select: {
-          name: true,
-          isActive: true,
-        },
-      },
-      branches: {
-        where: {
-          endedAt: null,
-          branch: {
-            isActive: true,
-          },
-        },
-        select: {
-          branchId: true,
-        },
-      },
-    },
-  });
-
-  if (!actor || !actor.isActive || !actor.role.isActive) {
-    throw new ForbiddenException('User is inactive or unavailable');
-  }
-
-  if (actor.role.name === ROLE_NAMES.CUSTOMER) {
-    return {
-      customerId: userId,
-    };
-  }
-
-  const staffRoles: string[] = [
-    ROLE_NAMES.EMPLOYEE,
-    ROLE_NAMES.BRANCH_MANAGER,
-    ROLE_NAMES.MULTI_BRANCH_MANAGER,
-    ROLE_NAMES.COMPANY_OWNER,
-  ];
-
-  if (!staffRoles.includes(actor.role.name)) {
-    throw new ForbiddenException('Role cannot access conversations');
-  }
-
-  const permissionRecord = await this.prisma.rolePermission.findFirst({
-    where: {
-      roleId: actor.roleId,
-      role: {
+  async getConversationListScope(
+    userId: number,
+  ): Promise<Prisma.ConversationWhereInput> {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        roleId: true,
         isActive: true,
-      },
-      permission: {
-        code: 'VIEW_CHATS',
-        isActive: true,
-      },
-    },
-    select: {
-      roleId: true,
-    },
-  });
-
-  if (!permissionRecord) {
-    throw new ForbiddenException(
-      'You do not have permission to view conversations',
-    );
-  }
-
-  if (actor.role.name === ROLE_NAMES.COMPANY_OWNER) {
-    return {
-      branch: {
-        isActive: true,
-      },
-    };
-  }
-
-  const branchIds = actor.branches.map((branch) => branch.branchId);
-
-  if (actor.role.name === ROLE_NAMES.EMPLOYEE) {
-    return {
-      branchId: {
-        in: branchIds,
-      },
-      OR: [
-        {
-          assignedEmployeeId: userId,
+        role: { select: { name: true, isActive: true } },
+        branches: {
+          where: { endedAt: null, branch: { isActive: true } },
+          select: { branchId: true },
         },
-        {
-          assignedEmployeeId: null,
-        },
-      ],
-    };
+      },
+    });
+
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    if (actor.role.name === ROLE_NAMES.CUSTOMER) {
+      return { customerId: userId };
+    }
+
+    if (!STAFF_ROLES.includes(actor.role.name)) {
+      throw new ForbiddenException('Role cannot access conversations');
+    }
+
+    await this.assertPermission(actor.roleId, 'VIEW_CHATS');
+
+    if (actor.role.name === ROLE_NAMES.COMPANY_OWNER) {
+      return { branch: { isActive: true } };
+    }
+
+    const branchIds = actor.branches.map((branch) => branch.branchId);
+
+    if (actor.role.name === ROLE_NAMES.EMPLOYEE) {
+      return {
+        branchId: { in: branchIds },
+        OR: [
+          { assignedEmployeeId: userId },
+          { assignedEmployeeId: null },
+        ],
+      };
+    }
+
+    return { branchId: { in: branchIds } };
   }
 
-  return {
-    branchId: {
-      in: branchIds,
-    },
-  };
-}
+  private async assertPermission(roleId: number, permission: ChatPermission) {
+    const permissionRecord = await this.prisma.rolePermission.findFirst({
+      where: {
+        roleId,
+        role: { isActive: true },
+        permission: { code: permission, isActive: true },
+      },
+      select: { roleId: true },
+    });
+
+    if (!permissionRecord) {
+      throw new ForbiddenException(
+        'You do not have permission to access this conversation',
+      );
+    }
+  }
 
   private async authorize(
     userId: number,
     conversationId: number,
     permission: ChatPermission,
     requireOpen = false,
+    allowUnassignedEmployee = false,
   ) {
     const conversation = await this.prisma.conversation.findUnique({
       where: { id: conversationId },
@@ -181,11 +128,7 @@ async assertCanClaim(userId: number, conversationId: number) {
         branchId: true,
         assignedEmployeeId: true,
         status: true,
-        branch: {
-          select: {
-            isActive: true,
-          },
-        },
+        branch: { select: { isActive: true } },
       },
     });
 
@@ -199,22 +142,10 @@ async assertCanClaim(userId: number, conversationId: number) {
         id: true,
         roleId: true,
         isActive: true,
-        role: {
-          select: {
-            name: true,
-            isActive: true,
-          },
-        },
+        role: { select: { name: true, isActive: true } },
         branches: {
-          where: {
-            endedAt: null,
-            branch: {
-              isActive: true,
-            },
-          },
-          select: {
-            branchId: true,
-          },
+          where: { endedAt: null, branch: { isActive: true } },
+          select: { branchId: true },
         },
       },
     });
@@ -225,9 +156,7 @@ async assertCanClaim(userId: number, conversationId: number) {
 
     if (actor.role.name === ROLE_NAMES.CUSTOMER) {
       if (permission === 'MANAGE_CHATS') {
-        throw new ForbiddenException(
-          'Customers cannot manage conversations',
-        );
+        throw new ForbiddenException('Customers cannot manage conversations');
       }
 
       if (conversation.customerId !== userId) {
@@ -241,38 +170,15 @@ async assertCanClaim(userId: number, conversationId: number) {
       return conversation;
     }
 
-    const staffRoles: string[] = [
-      ROLE_NAMES.EMPLOYEE,
-      ROLE_NAMES.BRANCH_MANAGER,
-      ROLE_NAMES.MULTI_BRANCH_MANAGER,
-      ROLE_NAMES.COMPANY_OWNER,
-    ];
-
-    if (!staffRoles.includes(actor.role.name)) {
+    if (!STAFF_ROLES.includes(actor.role.name)) {
       throw new ForbiddenException('Role cannot access conversations');
     }
 
-    const permissionRecord = await this.prisma.rolePermission.findFirst({
-      where: {
-        roleId: actor.roleId,
-        role: {
-          isActive: true,
-        },
-        permission: {
-          code: permission,
-          isActive: true,
-        },
-      },
-      select: {
-        roleId: true,
-      },
-    });
-
-    if (!permissionRecord) {
-      throw new ForbiddenException(
-        'You do not have permission to access this conversation',
-      );
+    if (permission === 'MANAGE_CHATS' && !MANAGEMENT_ROLES.includes(actor.role.name)) {
+      throw new ForbiddenException('Only managers can manage conversations');
     }
+
+    await this.assertPermission(actor.roleId, permission);
 
     if (actor.role.name !== ROLE_NAMES.COMPANY_OWNER) {
       const hasBranchAccess = actor.branches.some(
@@ -286,6 +192,20 @@ async assertCanClaim(userId: number, conversationId: number) {
 
     if (!conversation.branch.isActive) {
       throw new NotFoundException('Conversation not found');
+    }
+
+    if (actor.role.name === ROLE_NAMES.EMPLOYEE) {
+      const assignedToAnotherEmployee =
+        conversation.assignedEmployeeId !== null &&
+        conversation.assignedEmployeeId !== userId;
+      const isUnassigned = conversation.assignedEmployeeId === null;
+
+      if (
+        assignedToAnotherEmployee ||
+        (isUnassigned && permission !== 'VIEW_CHATS' && !allowUnassignedEmployee)
+      ) {
+        throw new NotFoundException('Conversation not found');
+      }
     }
 
     if (requireOpen && conversation.status !== ConversationStatus.OPEN) {
