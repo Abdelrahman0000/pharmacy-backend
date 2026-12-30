@@ -4,6 +4,8 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  OnModuleInit,
+  OnModuleDestroy,
 } from '@nestjs/common';
 
 import {
@@ -19,7 +21,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
 @Injectable()
-export class ChatService {
+export class ChatService implements OnModuleInit, OnModuleDestroy {
+  private cleanupInterval: ReturnType<typeof setInterval> | undefined;
   constructor(
     private readonly prisma: PrismaService,
     private readonly chatAccess: ChatAccessService,
@@ -27,6 +30,43 @@ export class ChatService {
     private readonly chatStorage: ChatStorageService,
   ) {}
 
+  onModuleInit() {
+    this.cleanupInterval = setInterval(() => {
+      void this.cleanupExpiredPendingAttachments().catch(() => undefined);
+    }, 60 * 60 * 1000);
+    this.cleanupInterval.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.cleanupInterval) {
+      clearInterval(this.cleanupInterval);
+    }
+  }
+
+  async cleanupExpiredPendingAttachments() {
+    const expiredBefore = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const expired = await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT "id"
+        FROM "MessageAttachment"
+        WHERE "status" = 'PENDING'::"AttachmentStatus"
+          AND "createdAt" < ${expiredBefore}
+        FOR UPDATE SKIP LOCKED
+      `;
+      if (rows.length === 0) return [];
+      const attachments = await tx.messageAttachment.findMany({
+        where: { id: { in: rows.map((row) => row.id) }, status: AttachmentStatus.PENDING },
+        select: { id: true, storageKey: true },
+      });
+      await tx.messageAttachment.updateMany({
+        where: { id: { in: attachments.map((item) => item.id) }, status: AttachmentStatus.PENDING },
+        data: { status: AttachmentStatus.DELETED },
+      });
+      return attachments;
+    });
+    await Promise.allSettled(expired.map((attachment) => this.chatStorage.delete(attachment.storageKey)));
+    return { deleted: expired.length };
+  }
  async getConversations(
   userId: number,
   page = 1,
@@ -676,6 +716,12 @@ export class ChatService {
     await this.chatAccess.assertCanReply(userId, conversationId);
     await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanReply(userId, conversationId);
+    const pendingCount = await this.prisma.messageAttachment.count({
+      where: { conversationId, uploadedById: userId, status: AttachmentStatus.PENDING },
+    });
+    if (pendingCount >= 4) {
+      throw new ConflictException('You already have four pending attachments in this conversation');
+    }
     const mimeType = this.detectAttachmentMime(file.buffer);
     if (!mimeType) {
       throw new BadRequestException('Only PDF, JPEG, PNG, and WebP files are allowed');
