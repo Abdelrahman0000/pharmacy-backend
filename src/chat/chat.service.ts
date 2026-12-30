@@ -18,7 +18,7 @@ import {
 } from '../generated/prisma/client.js';
 import { ROLE_NAMES } from '../auth/role-names.js';
 import { ChatStorageService } from './chat-storage.service.js';
-import { ChatGateway } from './chat.gateway.js';
+import { ChatRealtimeService } from './chat-realtime.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
@@ -30,7 +30,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     private readonly chatAccess: ChatAccessService,
     private readonly configService: ConfigService,
     private readonly chatStorage: ChatStorageService,
-    private readonly chatGateway: ChatGateway,
+    private readonly chatRealtime: ChatRealtimeService,
   ) {}
 
   onModuleInit() {
@@ -441,7 +441,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
         return conversation;
       });
-      await this.chatGateway.publishNewConversation(order.branchId, createdConversation);
+      await this.chatRealtime.publishNewConversation(order.branchId, createdConversation);
       return createdConversation;
     } catch (error) {
       if (
@@ -863,16 +863,16 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       });
     });
     if (shouldBroadcastQueueUpdate) {
-      await this.chatGateway.publishQueueUpdateForConversation(conversationId, {
+      await this.chatRealtime.publishQueueUpdateForConversation(conversationId, {
         type: 'MESSAGE',
         seq: message?.seq,
       });
     }
     if (shouldBroadcast) {
       if (managerJoinedMessage) {
-        await this.chatGateway.publishMessage(conversationId, managerJoinedMessage);
+        await this.chatRealtime.publishMessage(conversationId, managerJoinedMessage);
       }
-      await this.chatGateway.publishMessage(conversationId, message);
+      await this.chatRealtime.publishMessage(conversationId, message);
     }
     return message;
   }
@@ -1011,7 +1011,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
       return readState;
     });
-    await this.chatGateway.publishReadState(conversationId, readState);
+    await this.chatRealtime.publishReadState(conversationId, readState);
     return readState;
   }
   async claimConversation(userId: number, conversationId: number) {
@@ -1084,10 +1084,10 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
     return assignment;
   });
-    if (await this.chatGateway.refreshConversationAccess(conversationId)) {
-      this.chatGateway.publishAssignmentChanged(conversationId, result);
+    if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
+      this.chatRealtime.publishAssignmentChanged(conversationId, result);
     }
-    await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
+    await this.chatRealtime.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
 async assignConversation(
@@ -1238,10 +1238,10 @@ async assignConversation(
 
     return assignment;
   });
-    if (await this.chatGateway.refreshConversationAccess(conversationId)) {
-      this.chatGateway.publishAssignmentChanged(conversationId, result);
+    if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
+      this.chatRealtime.publishAssignmentChanged(conversationId, result);
     }
-    await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
+    await this.chatRealtime.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
 async unassignConversation(userId: number, conversationId: number) {
@@ -1388,10 +1388,10 @@ async unassignConversation(userId: number, conversationId: number) {
 
     return updatedConversation;
   });
-    if (await this.chatGateway.refreshConversationAccess(conversationId)) {
-      this.chatGateway.publishAssignmentChanged(conversationId, result);
+    if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
+      this.chatRealtime.publishAssignmentChanged(conversationId, result);
     }
-    await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
+    await this.chatRealtime.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
 
@@ -1462,7 +1462,7 @@ async unassignConversation(userId: number, conversationId: number) {
 
       return { conversation: updatedConversation, message };
     });
-    await this.chatGateway.publishMessage(conversationId, result.message);
+    await this.chatRealtime.publishMessage(conversationId, result.message);
     return result;
   }
 
@@ -1534,7 +1534,7 @@ async unassignConversation(userId: number, conversationId: number) {
 
       return { conversation: updatedConversation, message };
     });
-    await this.chatGateway.publishMessage(conversationId, result.message);
+    await this.chatRealtime.publishMessage(conversationId, result.message);
     return result;
   }
 
@@ -1654,15 +1654,15 @@ async unassignConversation(userId: number, conversationId: number) {
 
   async revokeStaffAccess(userId: number, conversationIds: number[], disconnect = false) {
     if (disconnect) {
-      await this.chatGateway.disconnectUser(userId);
+      await this.chatRealtime.disconnectUser(userId);
     } else {
-      await this.chatGateway.revokeUserRooms(userId);
+      await this.chatRealtime.revokeUserRooms(userId);
     }
     for (const conversationId of conversationIds) {
-      if (await this.chatGateway.refreshConversationAccess(conversationId)) {
-        this.chatGateway.publishAssignmentChanged(conversationId, { assignedEmployeeId: null });
+      if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
+        this.chatRealtime.publishAssignmentChanged(conversationId, { assignedEmployeeId: null });
       }
-      await this.chatGateway.publishQueueUpdateForConversation(conversationId, {
+      await this.chatRealtime.publishQueueUpdateForConversation(conversationId, {
         type: 'STAFF_ACCESS_CHANGED',
         assignedEmployeeId: null,
       });
@@ -1763,7 +1763,7 @@ async unassignConversation(userId: number, conversationId: number) {
       });
     });
     if (closedMessage) {
-      await this.chatGateway.publishMessage(conversationId, closedMessage);
+      await this.chatRealtime.publishMessage(conversationId, closedMessage);
     }
   }
   private async assertActorRoute(userId: number, staffOnly: boolean) {
