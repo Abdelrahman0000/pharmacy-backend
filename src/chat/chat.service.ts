@@ -1567,7 +1567,6 @@ async unassignConversation(userId: number, conversationId: number) {
         AND ca."endedAt" IS NULL
       WHERE c."assignedEmployeeId" = ${employeeId}
         AND c."branchId" IN (${Prisma.join(scopedBranchIds)})
-        AND c."status" = 'OPEN'::"ConversationStatus"
       ORDER BY c."id" ASC
       FOR UPDATE OF c
     `;
