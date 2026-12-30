@@ -664,6 +664,12 @@ export class ChatService {
       },
     });
 
+    await this.createSystemMessage(
+      tx,
+      conversationId,
+      'تم استلام المحادثة بواسطة أحد أفراد فريق الفرع.',
+    );
+
     return assignment;
   });
 }
@@ -763,6 +769,12 @@ async assignConversation(
       },
     });
 
+    await this.createSystemMessage(
+      tx,
+      conversationId,
+      'تم تحويل المحادثة إلى موظف آخر.',
+    );
+
     return assignment;
   });
 }
@@ -811,12 +823,20 @@ async unassignConversation(userId: number, conversationId: number) {
       },
     });
 
-    return tx.conversation.update({
+    const updatedConversation = await tx.conversation.update({
       where: { id: conversationId },
       data: {
         assignedEmployeeId: null,
       },
     });
+
+    await this.createSystemMessage(
+      tx,
+      conversationId,
+      'عادت المحادثة إلى قائمة الانتظار.',
+    );
+
+    return updatedConversation;
   });
 }
 
@@ -933,4 +953,28 @@ async unassignConversation(userId: number, conversationId: number) {
     });
   }
 
+
+  private async createSystemMessage(
+    tx: Prisma.TransactionClient,
+    conversationId: number,
+    body: string,
+  ) {
+    const conversation = await tx.conversation.update({
+      where: { id: conversationId },
+      data: {
+        messageSeq: { increment: 1 },
+        lastMessageAt: new Date(),
+      },
+      select: { messageSeq: true },
+    });
+
+    return tx.message.create({
+      data: {
+        conversationId,
+        seq: conversation.messageSeq,
+        type: MessageType.SYSTEM,
+        body,
+      },
+    });
+  }
 }
