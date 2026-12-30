@@ -457,7 +457,7 @@ export class BranchManagersService {
       return toStaffView(saved);
     });
     if (shouldRevokeChatAccess) {
-      await this.chat.revokeStaffAccess(actor.id, affectedConversationIds);
+      await this.chat.revokeStaffAccess(id, affectedConversationIds);
     }
     return result;
   }
