@@ -398,6 +398,7 @@ Messages are ordered by a per-conversation sequence and accept a UUID `clientMes
 | GET | `/chat/staff/conversations/:conversationId` | Read staff conversation, customer basics, and order details |
 | GET | `/chat/staff/conversations/:conversationId/messages` | Read staff conversation messages |
 | POST | `/chat/staff/conversations/:conversationId/messages` | Staff reply |
+| PATCH | `/chat/staff/conversations/:conversationId/read` | Advance the staff read cursor with optional `upToSeq` |
 | PATCH | `/chat/staff/conversations/:conversationId/claim` | Claim an unassigned conversation |
 | PATCH | `/chat/staff/conversations/:conversationId/assign` | Manager assigns an employee (`employeeId`) |
 | PATCH | `/chat/staff/conversations/:conversationId/unassign` | Manager returns a conversation to the queue |
@@ -408,10 +409,12 @@ Messages are ordered by a per-conversation sequence and accept a UUID `clientMes
 
 Customer and staff routes are role-separated. Customer list filters are `status` and `orderId`; staff list filters are `status`, `assigned`, `branchId`, and `unreadOnly`.
 
+Staff assignment is released in the same transaction when an employee is deactivated or transferred out of a branch, or when a branch manager's assignment ends. The conversation receives a system message, branch management is notified, and the affected user's chat rooms are revoked after commit.
+
 Messages accept `body` (up to 2,000 characters), `clientMessageId` (UUID), and optional `attachmentIds` (up to four). A message must contain text or at least one attachment. Uploads are limited to 5 MB and are validated from their file signatures; supported formats are PDF, JPEG, PNG, and WebP. SVG is not accepted. Pending uploads are single-use and are cleaned up after 24 hours.
 
 ### Chat storage
 
 Development and tests use private local storage by default. Set `CHAT_STORAGE_PATH` to a directory outside the public web root. Production defaults to the S3-compatible driver; configure `CHAT_S3_ENDPOINT`, `CHAT_S3_BUCKET`, `CHAT_S3_REGION`, `CHAT_S3_ACCESS_KEY_ID`, and `CHAT_S3_SECRET_ACCESS_KEY`. Cloudflare R2 can be used through its S3 endpoint. Do not expose the bucket publicly; downloads must go through the authenticated API.
 
-`CHAT_AUTO_CLOSE_DAYS` defaults to `7`. The API lazily closes an open conversation after the order's delivery completion window, and reopening resets that window. Socket.IO is available at the `/chat` namespace. Clients authenticate with `{ auth: { token } }`, then emit `chat:join` or `chat:leave` with a `conversationId`. On-duty employees and branch managers can subscribe to a branch queue with `chat:queue:join` or `chat:queue:leave` and a `branchId`. The server emits `chat:message`, `chat:assignment`, `chat:read`, `chat:new-conversation`, `chat:queue:updated`, `chat:access-revoked`, and `auth:expired`; message sends remain REST operations and REST catch-up with `afterSeq` remains the source of truth. Persistent Socket.IO connections require a long-running Node.js host; a serverless function deployment cannot provide the real-time transport.
+`CHAT_AUTO_CLOSE_DAYS` defaults to `7`. The API lazily closes an open conversation for customer replies after the order's terminal event (delivery or cancellation) plus the configured window; reopening resets the window. Staff replies do not trigger this customer auto-close rule. Socket.IO is available at the `/chat` namespace. Clients authenticate with `{ auth: { token } }`, then emit `chat:join` or `chat:leave` with a `conversationId`. On-duty employees and branch managers can subscribe to a branch queue with `chat:queue:join` or `chat:queue:leave` and a `branchId`. The server emits `chat:message`, `chat:assignment`, `chat:read`, `chat:conversation:updated`, `chat:new-conversation`, `chat:queue:updated`, `chat:access-revoked`, `auth:error`, and `auth:expired`; message sends remain REST operations and REST catch-up with `afterSeq` remains the source of truth. Persistent Socket.IO connections require a long-running Node.js host; a serverless function deployment cannot provide the real-time transport.
