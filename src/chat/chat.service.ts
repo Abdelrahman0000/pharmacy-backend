@@ -1066,9 +1066,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
     return assignment;
   });
-    if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
-      this.chatRealtime.publishAssignmentChanged(conversationId, result);
-    }
+    await this.chatRealtime.publishAssignmentChanged(conversationId, result);
     await this.chatRealtime.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
@@ -1221,9 +1219,7 @@ async assignConversation(
 
     return assignment;
   });
-    if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
-      this.chatRealtime.publishAssignmentChanged(conversationId, result);
-    }
+    await this.chatRealtime.publishAssignmentChanged(conversationId, result);
     await this.chatRealtime.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
@@ -1372,9 +1368,7 @@ async unassignConversation(userId: number, conversationId: number) {
 
     return updatedConversation;
   });
-    if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
-      this.chatRealtime.publishAssignmentChanged(conversationId, result);
-    }
+    await this.chatRealtime.publishAssignmentChanged(conversationId, result);
     await this.chatRealtime.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
@@ -1659,9 +1653,7 @@ async unassignConversation(userId: number, conversationId: number) {
       await this.chatRealtime.revokeUserRooms(userId);
     }
     for (const conversationId of conversationIds) {
-      if (await this.chatRealtime.refreshConversationAccess(conversationId)) {
-        this.chatRealtime.publishAssignmentChanged(conversationId, { assignedEmployeeId: null });
-      }
+      await this.chatRealtime.publishAssignmentChanged(conversationId, { assignedEmployeeId: null });
       await this.chatRealtime.publishQueueUpdateForConversation(conversationId, {
         type: 'STAFF_ACCESS_CHANGED',
         assignedEmployeeId: null,
