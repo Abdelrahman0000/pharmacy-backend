@@ -140,6 +140,7 @@ export class BranchManagersService {
     const actor = await this.assertCanManage(userId);
 
     let shouldRevokeChatAccess = false;
+    let revokedUserId: number | null = null;
     let affectedConversationIds: number[] = [];
     const result = await this.prisma.$transaction(async (tx) => {
       const target = await lockAndLoadAssignableUser(tx, dto.email, actor.id);
@@ -195,6 +196,7 @@ export class BranchManagersService {
           'EMPLOYEE_MOVED',
         );
         shouldRevokeChatAccess = true;
+        revokedUserId = target.id;
       }
 
       const now = new Date();
@@ -249,8 +251,8 @@ export class BranchManagersService {
 
       return toStaffView(saved);
     });
-    if (shouldRevokeChatAccess) {
-      await this.chat.revokeStaffAccess(actor.id, affectedConversationIds);
+    if (shouldRevokeChatAccess && revokedUserId !== null) {
+      await this.chat.revokeStaffAccess(revokedUserId, affectedConversationIds);
     }
     return result;
   }
