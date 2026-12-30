@@ -1017,6 +1017,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     return readState;
   }
   async claimConversation(userId: number, conversationId: number) {
+  await this.assertActorRoute(userId, true);
   await this.chatAccess.assertCanClaim(userId, conversationId);
 
   const result = await this.prisma.$transaction(async (tx) => {
