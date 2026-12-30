@@ -46,9 +46,7 @@ export class ChatAccessService {
     return this.authorize(userId, conversationId, 'REPLY_CHATS', true, true);
   }
 
-  async getConversationListScope(
-    userId: number,
-  ): Promise<Prisma.ConversationWhereInput> {
+  async getConversationListContext(userId: number) {
     const actor = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -66,36 +64,36 @@ export class ChatAccessService {
     if (!actor || !actor.isActive || !actor.role.isActive) {
       throw new ForbiddenException('User is inactive or unavailable');
     }
-
     if (actor.role.name === ROLE_NAMES.CUSTOMER) {
-      return { customerId: userId };
+      return { where: { customerId: userId }, roleName: actor.role.name, branchIds: [] as number[] };
     }
-
     if (!STAFF_ROLES.includes(actor.role.name)) {
       throw new ForbiddenException('Role cannot access conversations');
     }
-
     await this.assertPermission(actor.roleId, 'VIEW_CHATS');
-
-    if (actor.role.name === ROLE_NAMES.COMPANY_OWNER) {
-      return { branch: { isActive: true } };
-    }
-
     const branchIds = actor.branches.map((branch) => branch.branchId);
-
+    if (actor.role.name === ROLE_NAMES.COMPANY_OWNER) {
+      return { where: { branch: { isActive: true } }, roleName: actor.role.name, branchIds };
+    }
     if (actor.role.name === ROLE_NAMES.EMPLOYEE) {
       return {
-        branchId: { in: branchIds },
-        OR: [
-          { assignedEmployeeId: userId },
-          { assignedEmployeeId: null },
-        ],
+        where: {
+          branchId: { in: branchIds },
+          OR: [
+            { assignedEmployeeId: userId },
+            { assignedEmployeeId: null },
+          ],
+        },
+        roleName: actor.role.name,
+        branchIds,
       };
     }
-
-    return { branchId: { in: branchIds } };
+    return { where: { branchId: { in: branchIds } }, roleName: actor.role.name, branchIds };
   }
 
+  async getConversationListScope(userId: number): Promise<Prisma.ConversationWhereInput> {
+    return (await this.getConversationListContext(userId)).where;
+  }
   async assertCanViewBranchQueue(userId: number, branchId: number) {
     const actor = await this.prisma.user.findUnique({
       where: { id: userId },
