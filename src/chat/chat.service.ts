@@ -441,11 +441,12 @@ export class ChatService {
           select: { role: { select: { name: true } } },
         });
 
-        const isManager = [
+        const managerRoles: string[] = [
           ROLE_NAMES.BRANCH_MANAGER,
           ROLE_NAMES.MULTI_BRANCH_MANAGER,
           ROLE_NAMES.COMPANY_OWNER,
-        ].includes(actor?.role.name as string);
+        ];
+        const isManager = managerRoles.includes(actor?.role.name ?? '');
 
         if (isManager) {
           const previousMessage = await tx.message.findFirst({
