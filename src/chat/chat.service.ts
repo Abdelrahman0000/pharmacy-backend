@@ -232,7 +232,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      const createdConversation = await this.prisma.$transaction(async (tx) => {
         const conversation = await tx.conversation.create({
           data: {
             orderId: order.id,
@@ -311,6 +311,8 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
         return conversation;
       });
+      this.chatGateway.publishNewConversation(order.branchId, createdConversation);
+      return createdConversation;
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -936,6 +938,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   });
     await this.chatGateway.refreshConversationAccess(conversationId);
     this.chatGateway.publishAssignmentChanged(conversationId, result);
+    await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
 async assignConversation(
@@ -1101,6 +1104,7 @@ async assignConversation(
   });
     await this.chatGateway.refreshConversationAccess(conversationId);
     this.chatGateway.publishAssignmentChanged(conversationId, result);
+    await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
 async unassignConversation(userId: number, conversationId: number) {
@@ -1199,6 +1203,7 @@ async unassignConversation(userId: number, conversationId: number) {
   });
     await this.chatGateway.refreshConversationAccess(conversationId);
     this.chatGateway.publishAssignmentChanged(conversationId, result);
+    await this.chatGateway.publishQueueUpdateForConversation(conversationId, result);
     return result;
 }
 
