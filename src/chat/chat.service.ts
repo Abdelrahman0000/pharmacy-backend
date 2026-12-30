@@ -311,7 +311,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
         return conversation;
       });
-      this.chatGateway.publishNewConversation(order.branchId, createdConversation);
+      await this.chatGateway.publishNewConversation(order.branchId, createdConversation);
       return createdConversation;
     } catch (error) {
       if (
