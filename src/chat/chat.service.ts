@@ -56,7 +56,10 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         WHERE (
           "status" = 'PENDING'::"AttachmentStatus"
           AND "createdAt" < ${expiredBefore}
-        ) OR "status" = 'DELETED'::"AttachmentStatus"
+        ) OR (
+          "status" = 'DELETED'::"AttachmentStatus"
+          AND "messageId" IS NULL
+        )
         ORDER BY "createdAt" ASC
         LIMIT 100
         FOR UPDATE SKIP LOCKED
