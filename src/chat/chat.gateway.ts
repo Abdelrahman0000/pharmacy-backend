@@ -179,13 +179,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(room).emit(event, payload);
   }
   async publishMessage(conversationId: number, message: unknown) {
-    await this.refreshConversationAccess(conversationId);
-    this.server?.to(this.roomName(conversationId)).emit('chat:message', message);
+    try {
+      await this.refreshConversationAccess(conversationId);
+      this.server?.to(this.roomName(conversationId)).emit('chat:message', message);
+    } catch {
+      return;
+    }
   }
 
   async publishReadState(conversationId: number, readState: unknown) {
-    await this.refreshConversationAccess(conversationId);
-    this.server?.to(this.roomName(conversationId)).emit('chat:read', readState);
+    try {
+      await this.refreshConversationAccess(conversationId);
+      this.server?.to(this.roomName(conversationId)).emit('chat:read', readState);
+    } catch {
+      return;
+    }
   }
 
   publishAssignmentChanged(conversationId: number, assignment: unknown) {
@@ -193,16 +201,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   async refreshConversationAccess(conversationId: number) {
-    if (!this.server) return;
-    const sockets = await this.server.in(this.roomName(conversationId)).fetchSockets();
-    await Promise.all(sockets.map(async (socket) => {
-      try {
-        await this.chatAccess.assertCanView(socket.data.userId, conversationId);
-      } catch {
-        await socket.leave(this.roomName(conversationId));
-        socket.emit('chat:access-revoked', { conversationId });
-      }
-    }));
+    try {
+      if (!this.server) return;
+      const room = this.roomName(conversationId);
+      const sockets = await this.server.in(room).fetchSockets();
+      await Promise.all(sockets.map(async (socket) => {
+        try {
+          await this.chatAccess.assertCanView(socket.data.userId, conversationId);
+        } catch {
+          await socket.leave(room);
+          socket.emit('chat:access-revoked', { conversationId });
+        }
+      }));
+    } catch {
+      return;
+    }
   }
 
   private roomName(conversationId: number) {
