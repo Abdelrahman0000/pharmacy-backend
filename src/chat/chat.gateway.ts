@@ -211,8 +211,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  publishAssignmentChanged(conversationId: number, assignment: unknown) {
-    this.server?.to(this.roomName(conversationId)).emit('chat:assignment', assignment);
+  async publishAssignmentChanged(conversationId: number, assignment: unknown) {
+    try {
+      if (!(await this.refreshConversationAccess(conversationId))) return;
+      this.server?.to(this.roomName(conversationId)).emit('chat:assignment', assignment);
+    } catch {
+      return;
+    }
   }
 
   async disconnectUser(userId: number) {
