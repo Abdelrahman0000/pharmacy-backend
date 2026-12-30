@@ -378,7 +378,7 @@ being sent. No test performs a network call.
 | 9 | Deeper multi-branch operations | Planned |
 ## Order chat
 
-Customer conversations are created from an owned order. Customers can read and reply to their own conversation; employees can see assigned and unassigned conversations in their branches, while managers can see all conversations in their branches. Employees must claim an unassigned conversation before replying. Managers can claim, assign, unassign, close, and reopen conversations.
+Customer conversations are created from an owned order. Customers can read and reply to their own conversation; employees can see assigned and unassigned conversations in their active branches, while managers can see all conversations in their active branches. Employees must claim an unassigned conversation before replying. Managers can claim, assign, unassign, close, and reopen conversations. `UserBranch.isOnDuty` controls who receives queue notifications and who can subscribe to the real-time branch queue; active branch membership controls REST visibility and claim/reply access.
 
 Messages are ordered by a per-conversation sequence and accept a UUID `clientMessageId` for idempotency. REST is the source of truth and supports catch-up with `afterSeq` or history pagination with `beforeSeq`. The two cursors cannot be combined. Read state is monotonic and can be advanced with `upToSeq`.
 
