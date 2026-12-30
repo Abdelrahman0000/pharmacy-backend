@@ -1164,4 +1164,51 @@ async unassignConversation(userId: number, conversationId: number) {
       });
     });
   }
+  private async assertStaffMutationAccessInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: number,
+    branchId: number,
+    permissionCode: 'REPLY_CHATS' | 'MANAGE_CHATS',
+  ) {
+    const actor = await tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        roleId: true,
+        role: { select: { name: true, isActive: true } },
+      },
+    });
+
+    const allowedRoles = permissionCode === 'MANAGE_CHATS'
+      ? [ROLE_NAMES.BRANCH_MANAGER, ROLE_NAMES.MULTI_BRANCH_MANAGER, ROLE_NAMES.COMPANY_OWNER]
+      : [ROLE_NAMES.EMPLOYEE, ROLE_NAMES.BRANCH_MANAGER, ROLE_NAMES.MULTI_BRANCH_MANAGER, ROLE_NAMES.COMPANY_OWNER];
+
+    if (!actor || !actor.isActive || !actor.role.isActive || !allowedRoles.includes(actor.role.name)) {
+      throw new ConflictException('Chat access changed during the operation');
+    }
+
+    const permission = await tx.rolePermission.findFirst({
+      where: {
+        roleId: actor.roleId,
+        permission: { code: permissionCode, isActive: true },
+        role: { isActive: true },
+      },
+      select: { roleId: true },
+    });
+
+    if (!permission) {
+      throw new ConflictException('Chat permission changed during the operation');
+    }
+
+    if (actor.role.name !== ROLE_NAMES.COMPANY_OWNER) {
+      const membership = await tx.userBranch.findFirst({
+        where: { userId, branchId, endedAt: null, branch: { isActive: true } },
+        select: { id: true },
+      });
+      if (!membership) {
+        throw new ConflictException('Branch access changed during the operation');
+      }
+    }
+  }
 }
