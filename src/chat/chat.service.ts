@@ -1557,10 +1557,35 @@ async unassignConversation(userId: number, conversationId: number) {
       WHERE "id" = ${actor.roleId}
       FOR UPDATE
     `;
+    const currentActor = await tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        isActive: true,
+        roleId: true,
+        role: { select: { name: true, isActive: true } },
+      },
+    });
+    if (
+      !currentActor ||
+      !currentActor.isActive ||
+      !currentActor.role.isActive ||
+      !allowedRoles.includes(currentActor.role.name)
+    ) {
+      throw new ConflictException('Chat access changed during the operation');
+    }
 
+    await tx.$queryRaw`
+      SELECT rp."roleId"
+      FROM "RolePermission" rp
+      INNER JOIN "Permission" p ON p."id" = rp."permissionId"
+      WHERE rp."roleId" = ${currentActor.roleId}
+        AND p."code" = ${permissionCode}
+        AND p."isActive" = true
+      FOR UPDATE OF rp, p
+    `;
     const permission = await tx.rolePermission.findFirst({
       where: {
-        roleId: actor.roleId,
+        roleId: currentActor.roleId,
         permission: { code: permissionCode, isActive: true },
         role: { isActive: true },
       },
@@ -1597,7 +1622,7 @@ async unassignConversation(userId: number, conversationId: number) {
       `;
     }
 
-    if (actor.role.name !== ROLE_NAMES.COMPANY_OWNER) {
+    if (currentActor.role.name !== ROLE_NAMES.COMPANY_OWNER) {
       await tx.$queryRaw`
         SELECT "id"
         FROM "UserBranch"
