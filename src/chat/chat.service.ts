@@ -141,13 +141,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
           LEFT JOIN "ConversationReadState" r
             ON r."conversationId" = c."id" AND r."userId" = ${userId}
           WHERE c."id" IN (${Prisma.join(scopedIds.map((conversation) => conversation.id))})
-            AND EXISTS (
-              SELECT 1
-              FROM "Message" m
-              WHERE m."conversationId" = c."id"
-                AND m."seq" > COALESCE(r."lastReadSeq", 0)
-                AND m."senderId" IS DISTINCT FROM ${userId}
-            )
+            AND c."messageSeq" > COALESCE(r."lastReadSeq", 0)
         `
       : [];
     conditions.push({ id: { in: unreadRows.map((row) => row.id) } });
@@ -219,35 +213,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     this.prisma.conversation.count({ where }),
   ]);
 
-  const unreadCounts =
-    conversations.length > 0
-      ? await this.prisma.message.groupBy({
-          by: ['conversationId'],
-          where: {
-            OR: conversations.map((conversation) => ({
-              conversationId: conversation.id,
-              seq: {
-                gt: conversation.readStates[0]?.lastReadSeq ?? 0,
-              },
-              OR: [
-                { senderId: { not: userId } },
-                { senderId: null },
-              ],
-            })),
-          },
-          _count: {
-            _all: true,
-          },
-        })
-      : [];
-
-  const unreadCountsMap = new Map(
-    unreadCounts.map((item) => [
-      item.conversationId,
-      item._count._all,
-    ]),
-  );
-
   const data = conversations.map((conversation) => ({
     id: conversation.id,
     orderId: conversation.orderId,
@@ -259,7 +224,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     lastMessageAt: conversation.lastMessageAt,
     createdAt: conversation.createdAt,
     latestMessage: conversation.messages[0] ?? null,
-    unreadCount: unreadCountsMap.get(conversation.id) ?? 0,
+    unreadCount: Math.max(0, conversation.messageSeq - (conversation.readStates[0]?.lastReadSeq ?? 0)),
     messagesCount: conversation._count.messages,
   }));
 
@@ -715,6 +680,19 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
           },
         },
       });
+
+      await tx.$queryRaw`
+        INSERT INTO "ConversationReadState"
+          ("conversationId", "userId", "lastReadSeq", "updatedAt")
+        VALUES (${conversationId}, ${userId}, ${nextSeq}, NOW())
+        ON CONFLICT ("conversationId", "userId")
+        DO UPDATE SET
+          "lastReadSeq" = GREATEST(
+            "ConversationReadState"."lastReadSeq",
+            EXCLUDED."lastReadSeq"
+          ),
+          "updatedAt" = NOW()
+      `;
 
       let recipientIds: number[];
 
