@@ -1,0 +1,135 @@
+import {
+  ConnectedSocket,
+  MessageBody,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+} from '@nestjs/websockets';
+import { JwtService } from '@nestjs/jwt';
+import { Server, Socket } from 'socket.io';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { ChatAccessService } from './chat-access/chat-access.service.js';
+
+const allowedOrigins = (process.env.FRONTEND_URL ?? '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+@WebSocketGateway({
+  namespace: '/chat',
+  cors: {
+    origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+    credentials: true,
+  },
+})
+export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
+  @WebSocketServer()
+  server!: Server;
+
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly prisma: PrismaService,
+    private readonly chatAccess: ChatAccessService,
+  ) {}
+
+  async handleConnection(client: Socket) {
+    try {
+      const authToken = client.handshake.auth?.token;
+      const authorization = client.handshake.headers.authorization;
+      const bearerToken = typeof authorization === 'string'
+        ? authorization.replace(/^Bearer\s+/i, '')
+        : undefined;
+      const token = typeof authToken === 'string' ? authToken : bearerToken;
+      if (!token) throw new Error('Missing access token');
+
+      const payload = await this.jwtService.verifyAsync<{ sub: number; exp: number }>(token);
+      if (!Number.isInteger(payload.sub) || !Number.isInteger(payload.exp)) {
+        throw new Error('Invalid access token');
+      }
+
+      const user = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: {
+          id: true,
+          isActive: true,
+          role: { select: { isActive: true } },
+        },
+      });
+      if (!user || !user.isActive || !user.role.isActive) {
+        throw new Error('User is inactive');
+      }
+
+      client.data.userId = user.id;
+      const expiresIn = payload.exp * 1000 - Date.now();
+      client.data.expiryTimer = setTimeout(() => {
+        client.emit('auth:expired');
+        client.disconnect(true);
+      }, Math.max(0, expiresIn));
+    } catch {
+      client.disconnect(true);
+    }
+  }
+
+  handleDisconnect(client: Socket) {
+    if (client.data.expiryTimer) {
+      clearTimeout(client.data.expiryTimer as ReturnType<typeof setTimeout>);
+    }
+  }
+
+  @SubscribeMessage('chat:join')
+  async joinConversation(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { conversationId?: number },
+  ) {
+    const conversationId = Number(payload?.conversationId);
+    if (!Number.isInteger(conversationId) || conversationId < 1) {
+      client.emit('chat:error', { code: 'INVALID_CONVERSATION_ID' });
+      return;
+    }
+    try {
+      await this.chatAccess.assertCanView(client.data.userId, conversationId);
+      await client.join(this.roomName(conversationId));
+      client.emit('chat:joined', { conversationId });
+    } catch {
+      client.emit('chat:error', { code: 'CONVERSATION_ACCESS_DENIED' });
+    }
+  }
+
+  @SubscribeMessage('chat:leave')
+  async leaveConversation(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { conversationId?: number },
+  ) {
+    const conversationId = Number(payload?.conversationId);
+    if (!Number.isInteger(conversationId) || conversationId < 1) return;
+    await client.leave(this.roomName(conversationId));
+    client.emit('chat:left', { conversationId });
+  }
+
+  publishMessage(conversationId: number, message: unknown) {
+    this.server?.to(this.roomName(conversationId)).emit('chat:message', message);
+  }
+
+  publishAssignmentChanged(conversationId: number, assignment: unknown) {
+    this.server?.to(this.roomName(conversationId)).emit('chat:assignment', assignment);
+  }
+
+  async refreshConversationAccess(conversationId: number) {
+    if (!this.server) return;
+    const sockets = await this.server.in(this.roomName(conversationId)).fetchSockets();
+    await Promise.all(sockets.map(async (socket) => {
+      try {
+        await this.chatAccess.assertCanView(socket.data.userId, conversationId);
+      } catch {
+        await socket.leave(this.roomName(conversationId));
+        socket.emit('chat:access-revoked', { conversationId });
+      }
+    }));
+  }
+
+  private roomName(conversationId: number) {
+    return `conversation:${conversationId}`;
+  }
+}
