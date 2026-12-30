@@ -233,7 +233,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   async createForOrder(userId: number, orderId: number) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, userId },
-      select: { id: true, branchId: true },
+      select: { id: true, branchId: true, deliveredAt: true, cancelledAt: true },
     });
 
     if (!order) {
@@ -245,7 +245,22 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     });
 
     if (existingConversation) {
-      return existingConversation;
+      await this.closeExpiredConversation(existingConversation.id);
+      return this.prisma.conversation.findUniqueOrThrow({
+        where: { id: existingConversation.id },
+      });
+    }
+
+    const terminalAt = order.deliveredAt ?? order.cancelledAt;
+    if (terminalAt) {
+      const configuredDays = Number(
+        this.configService.get<string>('CHAT_AUTO_CLOSE_DAYS') ?? '7',
+      );
+      const autoCloseDays = Number.isInteger(configuredDays) && configuredDays > 0 ? configuredDays : 7;
+      const closeAt = terminalAt.getTime() + autoCloseDays * 24 * 60 * 60 * 1000;
+      if (Date.now() >= closeAt) {
+        throw new ConflictException('The chat window for this order has expired');
+      }
     }
 
     try {
@@ -356,8 +371,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     limit = 30,
   ) {
     await this.chatAccess.assertCanView(userId, conversationId);
-    await this.closeExpiredConversation(conversationId);
-    await this.chatAccess.assertCanView(userId, conversationId);
 
     if (afterSeq !== undefined && beforeSeq !== undefined) {
       throw new BadRequestException(
@@ -440,8 +453,26 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     clientMessageId: string,
     attachmentIds: number[] = [],
   ) {
-    await this.chatAccess.assertCanReply(userId, conversationId);
-    await this.closeExpiredConversation(conversationId);
+    await this.chatAccess.assertCanView(userId, conversationId);
+    if (await this.isCustomer(userId)) {
+      await this.closeExpiredConversation(conversationId);
+    }
+    const existingMessage = await this.prisma.message.findUnique({
+      where: { conversationId_clientMessageId: { conversationId, clientMessageId } },
+      include: {
+        sender: { select: { id: true, name: true } },
+        attachments: {
+          where: { status: AttachmentStatus.ATTACHED },
+          select: { id: true, originalName: true, mimeType: true, sizeBytes: true },
+        },
+      },
+    });
+    if (existingMessage) {
+      if (existingMessage.senderId !== userId) {
+        throw new ConflictException('clientMessageId has already been used');
+      }
+      return existingMessage;
+    }
     await this.chatAccess.assertCanReply(userId, conversationId);
 
     let shouldBroadcast = true;
@@ -751,10 +782,11 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     if (!file?.buffer?.length || file.buffer.length > 5 * 1024 * 1024 || file.size !== file.buffer.length) {
       throw new BadRequestException('Attachment must be a non-empty file no larger than 5 MB');
     }
+    await this.chatAccess.assertCanView(userId, conversationId);
+    if (await this.isCustomer(userId)) {
+      await this.closeExpiredConversation(conversationId);
+    }
     await this.chatAccess.assertCanReply(userId, conversationId);
-    await this.closeExpiredConversation(conversationId);
-    await this.chatAccess.assertCanReply(userId, conversationId);
-    await this.cleanupExpiredPendingAttachments();
 
     const mimeType = this.detectAttachmentMime(file.buffer);
     if (!mimeType) {
@@ -823,8 +855,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     conversationId: number,
     upToSeq?: number,
   ) {
-    await this.chatAccess.assertCanView(userId, conversationId);
-    await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanView(userId, conversationId);
 
     const readState = await this.prisma.$transaction(async (tx) => {
@@ -1578,13 +1608,17 @@ async unassignConversation(userId: number, conversationId: number) {
           order: {
             select: {
               deliveredAt: true,
+              cancelledAt: true,
             },
           },
         },
       });
 
-      const completionAt =
-        conversation?.reopenedAt ?? conversation?.order?.deliveredAt;
+      const terminalAt =
+        conversation?.order?.deliveredAt ?? conversation?.order?.cancelledAt;
+      const completionAt = terminalAt && conversation?.reopenedAt && conversation.reopenedAt > terminalAt
+        ? conversation.reopenedAt
+        : terminalAt;
 
       if (
         !conversation ||
@@ -1630,6 +1664,13 @@ async unassignConversation(userId: number, conversationId: number) {
     if (closedMessage) {
       await this.chatGateway.publishMessage(conversationId, closedMessage);
     }
+  }
+  private async isCustomer(userId: number): Promise<boolean> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: { select: { name: true } } },
+    });
+    return user?.role.name === ROLE_NAMES.CUSTOMER;
   }
   private async assertCanReplyInTransaction(
     tx: Prisma.TransactionClient,
