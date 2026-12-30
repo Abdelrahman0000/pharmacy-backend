@@ -493,4 +493,156 @@ async claimConversation(userId: number, conversationId: number) {
     return assignment;
   });
 }
+async assignConversation(
+  userId: number,
+  conversationId: number,
+  employeeId: number,
+) {
+  await this.chatAccess.assertCanManage(userId, conversationId);
+
+  return this.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Conversation"
+      WHERE "id" = ${conversationId}
+      FOR UPDATE
+    `;
+
+    const conversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        id: true,
+        branchId: true,
+        status: true,
+        assignedEmployeeId: true,
+      },
+    });
+
+    if (!conversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+
+    if (conversation.status !== ConversationStatus.OPEN) {
+      throw new ConflictException('Conversation is closed');
+    }
+
+    if (conversation.assignedEmployeeId === employeeId) {
+      throw new ConflictException(
+        'Conversation is already assigned to this employee',
+      );
+    }
+
+    const employee = await tx.user.findFirst({
+      where: {
+        id: employeeId,
+        isActive: true,
+        role: {
+          name: ROLE_NAMES.EMPLOYEE,
+          isActive: true,
+        },
+        branches: {
+          some: {
+            branchId: conversation.branchId,
+            endedAt: null,
+            branch: {
+              isActive: true,
+            },
+          },
+        },
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!employee) {
+      throw new NotFoundException(
+        'Active employee in this branch not found',
+      );
+    }
+
+    const now = new Date();
+
+    await tx.conversationAssignment.updateMany({
+      where: {
+        conversationId,
+        endedAt: null,
+      },
+      data: {
+        endedAt: now,
+        endReason: 'REASSIGNED',
+      },
+    });
+
+    const assignment = await tx.conversationAssignment.create({
+      data: {
+        conversationId,
+        employeeId,
+        assignedById: userId,
+      },
+    });
+
+    await tx.conversation.update({
+      where: { id: conversationId },
+      data: {
+        assignedEmployeeId: employeeId,
+      },
+    });
+
+    return assignment;
+  });
+}
+async unassignConversation(userId: number, conversationId: number) {
+  await this.chatAccess.assertCanManage(userId, conversationId);
+
+  return this.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Conversation"
+      WHERE "id" = ${conversationId}
+      FOR UPDATE
+    `;
+
+    const conversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        id: true,
+        status: true,
+        assignedEmployeeId: true,
+      },
+    });
+
+    if (!conversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+
+    if (conversation.status !== ConversationStatus.OPEN) {
+      throw new ConflictException('Conversation is closed');
+    }
+
+    if (conversation.assignedEmployeeId === null) {
+      throw new ConflictException('Conversation is already unassigned');
+    }
+
+    const now = new Date();
+
+    await tx.conversationAssignment.updateMany({
+      where: {
+        conversationId,
+        endedAt: null,
+      },
+      data: {
+        endedAt: now,
+        endReason: 'UNASSIGNED',
+      },
+    });
+
+    return tx.conversation.update({
+      where: { id: conversationId },
+      data: {
+        assignedEmployeeId: null,
+      },
+    });
+  });
+}
 }

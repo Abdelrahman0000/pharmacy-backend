@@ -92,4 +92,26 @@ claimConversation(
     conversationId,
   );
 }
+@Patch('staff/conversations/:conversationId/assign')
+assignConversation(
+  @Req() req: AuthenticatedRequest,
+  @Param('conversationId', ParseIntPipe) conversationId: number,
+  @Body() dto: AssignConversationDto,
+) {
+  return this.chatService.assignConversation(
+    req.user.userId,
+    conversationId,
+    dto.employeeId,
+  );
+}
+@Patch('staff/conversations/:conversationId/unassign')
+unassignConversation(
+  @Req() req: AuthenticatedRequest,
+  @Param('conversationId', ParseIntPipe) conversationId: number,
+) {
+  return this.chatService.unassignConversation(
+    req.user.userId,
+    conversationId,
+  );
+}
 }
