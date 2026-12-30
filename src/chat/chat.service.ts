@@ -1480,7 +1480,7 @@ async unassignConversation(userId: number, conversationId: number) {
       });
       effectiveRoleName = currentActor?.role.name ?? '';
       if (
-        actor.role.name === ROLE_NAMES.EMPLOYEE &&
+        effectiveRoleName === ROLE_NAMES.EMPLOYEE &&
         initialConversation.assignedEmployeeId !== userId
       ) {
         if (initialConversation.assignedEmployeeId === null) {
