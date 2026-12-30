@@ -15,6 +15,14 @@ The API runs as a serverless deployment, so every instance is short-lived and no
 | `FRONTEND_URL` | yes | Origin used in verification and reset links; also the CORS allowlist (comma separated) |
 | `PORT` | no | Defaults to `3000` |
 | `NODE_ENV` | no | `production` in production |
+| `CHAT_AUTO_CLOSE_DAYS` | no | Defaults to `7`; days after order delivery before lazy conversation closure |
+| `CHAT_STORAGE_DRIVER` | no | `local` for development; defaults to `s3` in production |
+| `CHAT_STORAGE_PATH` | no | Private local attachment directory; keep outside the public web root |
+| `CHAT_S3_ENDPOINT` | required for S3 | S3-compatible endpoint, such as the Cloudflare R2 account endpoint |
+| `CHAT_S3_BUCKET` | required for S3 | Private bucket for chat attachments |
+| `CHAT_S3_REGION` | required for S3 | S3 region; use `auto` for Cloudflare R2 |
+| `CHAT_S3_ACCESS_KEY_ID` | required for S3 | S3-compatible access key |
+| `CHAT_S3_SECRET_ACCESS_KEY` | required for S3 | S3-compatible secret key |
 
 The application validates these at startup and refuses to boot when one is missing, so a misconfigured deploy fails immediately instead of running with a silently open CORS policy.
 
@@ -57,3 +65,7 @@ The application validates these at startup and refuses to boot when one is missi
 - Email goes through the Brevo API. The provider has to have the sender domain verified or every send fails at runtime.
 - CORS is driven by `FRONTEND_URL`. The storefront normally calls the API through a same-origin rewrite, so the browser never sends a cross-origin request, but the value is still required for the links inside emails.
 - Delivery confirmation codes have no expiry deadline by design. Do not add one without changing the operational runbook.
+
+## Chat transport and storage
+
+Chat REST endpoints work on the existing API deployment and remain the source of truth for message history and reconnect catch-up. Real-time WebSocket transport requires a long-running Node.js service that supports persistent connections; do not expect a serverless function deployment to maintain Socket.IO connections. The chat attachment bucket must remain private, and files must only be served through the authenticated chat download endpoints. In production, configure the S3-compatible variables before enabling attachment uploads.
