@@ -185,9 +185,10 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
               seq: {
                 gt: conversation.readStates[0]?.lastReadSeq ?? 0,
               },
-              senderId: {
-                not: userId,
-              },
+              OR: [
+                { senderId: { not: userId } },
+                { senderId: null },
+              ],
             })),
           },
           _count: {
