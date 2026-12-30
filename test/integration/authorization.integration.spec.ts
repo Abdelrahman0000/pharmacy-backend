@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { PermissionsGuard } from '../../src/auth/guards/permissions.guard.js';
 import { JwtStrategy } from '../../src/auth/strategies/jwt.strategy.js';
+import { ChatAuthService } from '../../src/chat/chat-auth.service.js';
 import { UsersService } from '../../src/users/users.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { createClient, grantPermissions, truncateAll } from './support/database.js';
@@ -18,7 +19,8 @@ const config = new ConfigService({
   JWT_SECRET: process.env.JWT_SECRET,
 });
 
-const strategy = new JwtStrategy(config, prisma as unknown as PrismaService);
+const chatAuth = new ChatAuthService(prisma as unknown as PrismaService);
+const strategy = new JwtStrategy(config, chatAuth);
 
 let ownerRoleId: number;
 let employeeRoleId: number;
