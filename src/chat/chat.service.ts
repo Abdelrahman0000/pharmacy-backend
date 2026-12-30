@@ -270,7 +270,62 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   };
 }
 
-  async createForOrder(userId: number, orderId: number) {
+   async getConversation(userId: number, conversationId: number, staffOnly = false) {
+    const customer = await this.isCustomer(userId);
+    if (staffOnly === customer) {
+      throw new ForbiddenException('This conversation detail route is not available for your role');
+    }
+    await this.chatAccess.assertCanView(userId, conversationId);
+    const scope = await this.chatAccess.getConversationListScope(userId);
+    const where: Prisma.ConversationWhereInput = { AND: [scope, { id: conversationId }] };
+
+    if (customer) {
+      const conversation = await this.prisma.conversation.findFirst({
+        where,
+        select: {
+          id: true,
+          orderId: true,
+          status: true,
+          messageSeq: true,
+          lastMessageAt: true,
+          createdAt: true,
+          branch: { select: { id: true, name: true } },
+          assignedEmployee: { select: { id: true, name: true } },
+          order: { select: { id: true, orderNumber: true, status: true, placedAt: true } },
+        },
+      });
+      if (!conversation) throw new NotFoundException('Conversation not found');
+      return conversation;
+    }
+
+    const conversation = await this.prisma.conversation.findFirst({
+      where,
+      select: {
+        id: true,
+        orderId: true,
+        status: true,
+        messageSeq: true,
+        lastMessageAt: true,
+        createdAt: true,
+        branch: { select: { id: true, name: true } },
+        customer: { select: { id: true, name: true, phone: true } },
+        assignedEmployee: { select: { id: true, name: true } },
+        order: {
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            placedAt: true,
+            deliveredAt: true,
+            cancelledAt: true,
+          },
+        },
+      },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    return conversation;
+  }
+ async createForOrder(userId: number, orderId: number) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, userId },
       select: { id: true, branchId: true, deliveredAt: true, cancelledAt: true },
