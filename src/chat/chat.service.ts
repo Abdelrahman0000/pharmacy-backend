@@ -734,6 +734,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     await this.chatAccess.assertCanReply(userId, conversationId);
     await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanReply(userId, conversationId);
+    await this.cleanupExpiredPendingAttachments();
     const pendingCount = await this.prisma.messageAttachment.count({
       where: { conversationId, uploadedById: userId, status: AttachmentStatus.PENDING },
     });
