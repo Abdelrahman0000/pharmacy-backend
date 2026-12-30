@@ -206,6 +206,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server?.to(this.roomName(conversationId)).emit('chat:assignment', assignment);
   }
 
+  async disconnectUser(userId: number) {
+    try {
+      if (!this.server) return;
+      const sockets = await this.server.fetchSockets();
+      await Promise.all(
+        sockets
+          .filter((socket) => socket.data.userId === userId)
+          .map((socket) => socket.disconnect(true)),
+      );
+    } catch {
+      return;
+    }
+  }
   async revokeUserRooms(userId: number) {
     try {
       if (!this.server) return;
