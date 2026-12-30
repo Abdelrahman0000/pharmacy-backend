@@ -10,6 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Server, Socket } from 'socket.io';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
+import { ChatAuthService } from './chat-auth.service.js';
 
 import { buildCorsOptions } from '../config/cors.js';
 
@@ -30,6 +31,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly jwtService: JwtService,
     private readonly prisma: PrismaService,
     private readonly chatAccess: ChatAccessService,
+    private readonly chatAuth: ChatAuthService,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -47,19 +49,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         throw new Error('Invalid access token');
       }
 
-      const user = await this.prisma.user.findUnique({
-        where: { id: payload.sub },
-        select: {
-          id: true,
-          isActive: true,
-          role: { select: { isActive: true } },
-        },
-      });
-      if (!user || !user.isActive || !user.role.isActive) {
-        throw new Error('User is inactive');
-      }
-
-      client.data.userId = user.id;
+      const user = await this.chatAuth.loadActiveUser(payload.sub);
+      client.data.user = user;
+      client.data.userId = user.userId;
+      await client.join(`user:${user.userId}`);
       const expiresIn = payload.exp * 1000 - Date.now();
       client.data.expiryTimer = setTimeout(() => {
         client.emit('auth:expired');
