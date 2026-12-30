@@ -115,6 +115,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   }
 
   const customer = await this.isCustomer(userId);
+  if (staffOnly === customer) {
+    throw new ForbiddenException('This conversation list route is not available for your role');
+  }
   if (customer && (filters.assigned !== undefined || filters.branchId !== undefined || filters.unreadOnly)) {
     throw new BadRequestException('Staff conversation filters are not available to customers');
   }
@@ -464,7 +467,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     afterSeq?: number,
     beforeSeq?: number,
     limit = 30,
+    staffOnly = false,
   ) {
+    await this.assertActorRoute(userId, staffOnly);
     await this.chatAccess.assertCanView(userId, conversationId);
 
     if (afterSeq !== undefined && beforeSeq !== undefined) {
@@ -547,7 +552,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     body: string | undefined,
     clientMessageId: string,
     attachmentIds: number[] = [],
+    staffOnly = false,
   ) {
+    await this.assertActorRoute(userId, staffOnly);
     await this.chatAccess.assertCanView(userId, conversationId);
     if (await this.isCustomer(userId)) {
       await this.closeExpiredConversation(conversationId);
@@ -873,7 +880,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     userId: number,
     conversationId: number,
     file: { buffer: Buffer; originalname: string; size: number },
+    staffOnly = false,
   ) {
+    await this.assertActorRoute(userId, staffOnly);
     if (!file?.buffer?.length || file.buffer.length > 5 * 1024 * 1024 || file.size !== file.buffer.length) {
       throw new BadRequestException('Attachment must be a non-empty file no larger than 5 MB');
     }
@@ -918,7 +927,8 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async getAttachment(userId: number, attachmentId: number) {
+  async getAttachment(userId: number, attachmentId: number, staffOnly = false) {
+    await this.assertActorRoute(userId, staffOnly);
     const attachment = await this.prisma.messageAttachment.findUnique({
       where: { id: attachmentId },
       select: {
@@ -949,7 +959,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     userId: number,
     conversationId: number,
     upToSeq?: number,
+    staffOnly = false,
   ) {
+    await this.assertActorRoute(userId, staffOnly);
     await this.chatAccess.assertCanView(userId, conversationId);
 
     const readState = await this.prisma.$transaction(async (tx) => {
@@ -1748,6 +1760,12 @@ async unassignConversation(userId: number, conversationId: number) {
     });
     if (closedMessage) {
       await this.chatGateway.publishMessage(conversationId, closedMessage);
+    }
+  }
+  private async assertActorRoute(userId: number, staffOnly: boolean) {
+    const customer = await this.isCustomer(userId);
+    if (staffOnly === customer) {
+      throw new ForbiddenException('This chat route is not available for your role');
     }
   }
   private async isCustomer(userId: number): Promise<boolean> {
