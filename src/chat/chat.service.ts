@@ -1466,6 +1466,13 @@ async unassignConversation(userId: number, conversationId: number) {
       return { conversation: updatedConversation, message };
     });
     await this.chatRealtime.publishMessage(conversationId, result.message);
+    await this.chatRealtime.publishConversationUpdated(conversationId, {
+      id: conversationId,
+      status: result.conversation.status,
+      closedAt: result.conversation.closedAt,
+      closeReason: result.conversation.closeReason,
+    });
+    await this.chatRealtime.publishQueueUpdateForConversation(conversationId, { type: 'CLOSED' });
     return result;
   }
 
@@ -1538,6 +1545,14 @@ async unassignConversation(userId: number, conversationId: number) {
       return { conversation: updatedConversation, message };
     });
     await this.chatRealtime.publishMessage(conversationId, result.message);
+    await this.chatRealtime.publishConversationUpdated(conversationId, {
+      id: conversationId,
+      status: result.conversation.status,
+      closedAt: result.conversation.closedAt,
+      reopenedAt: result.conversation.reopenedAt,
+      closeReason: result.conversation.closeReason,
+    });
+    await this.chatRealtime.publishQueueUpdateForConversation(conversationId, { type: 'REOPENED' });
     return result;
   }
 
@@ -1767,6 +1782,13 @@ async unassignConversation(userId: number, conversationId: number) {
     });
     if (closedMessage) {
       await this.chatRealtime.publishMessage(conversationId, closedMessage);
+      await this.chatRealtime.publishConversationUpdated(conversationId, {
+        id: conversationId,
+        status: ConversationStatus.CLOSED,
+        closeReason: ConversationCloseReason.ORDER_FINISHED,
+        closedAt: closedMessage.createdAt,
+      });
+      await this.chatRealtime.publishQueueUpdateForConversation(conversationId, { type: 'CLOSED' });
     }
   }
   private async assertActorRoute(userId: number, staffOnly: boolean) {
