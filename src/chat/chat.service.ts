@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   Injectable,
   NotFoundException,
+  ForbiddenException,
   BadRequestException,
   ConflictException,
   OnModuleInit,
@@ -430,38 +431,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     let shouldBroadcast = true;
     let managerJoinedMessage: unknown;
     const message = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`
-        SELECT "id"
-        FROM "Conversation"
-        WHERE "id" = ${conversationId}
-        FOR UPDATE
-      `;
-
-      const conversation =
-        await tx.conversation.findUnique({
-          where: { id: conversationId },
-          select: {
-            id: true,
-            status: true,
-            messageSeq: true,
-            customerId: true,
-            branchId: true,
-            orderId: true,
-            assignedEmployeeId: true,
-          },
-        });
-
-      if (!conversation) {
-        throw new NotFoundException(
-          'Conversation not found',
-        );
-      }
-
-      if (conversation.status !== ConversationStatus.OPEN) {
-        throw new ConflictException(
-          'Conversation is closed',
-        );
-      }
+      const conversation = await this.assertCanReplyInTransaction(tx, userId, conversationId);
 
       const existingMessage = await tx.message.findUnique({
         where: {
@@ -748,12 +718,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanReply(userId, conversationId);
     await this.cleanupExpiredPendingAttachments();
-    const pendingCount = await this.prisma.messageAttachment.count({
-      where: { conversationId, uploadedById: userId, status: AttachmentStatus.PENDING },
-    });
-    if (pendingCount >= 4) {
-      throw new ConflictException('You already have four pending attachments in this conversation');
-    }
+
     const mimeType = this.detectAttachmentMime(file.buffer);
     if (!mimeType) {
       throw new BadRequestException('Only PDF, JPEG, PNG, and WebP files are allowed');
@@ -763,16 +728,25 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       const originalName = (file.originalname.split(/[\\/]/).pop() || 'attachment')
         .replace(/[\x00-\x1f\x7f]/g, '')
         .slice(0, 255);
-      return await this.prisma.messageAttachment.create({
-        data: {
-          conversationId,
-          uploadedById: userId,
-          storageKey,
-          originalName,
-          mimeType,
-          sizeBytes: file.size,
-        },
-        select: { id: true, originalName: true, mimeType: true, sizeBytes: true, status: true },
+      return await this.prisma.$transaction(async (tx) => {
+        await this.assertCanReplyInTransaction(tx, userId, conversationId);
+        const pendingCount = await tx.messageAttachment.count({
+          where: { conversationId, uploadedById: userId, status: AttachmentStatus.PENDING },
+        });
+        if (pendingCount >= 4) {
+          throw new ConflictException('You already have four pending attachments in this conversation');
+        }
+        return tx.messageAttachment.create({
+          data: {
+            conversationId,
+            uploadedById: userId,
+            storageKey,
+            originalName,
+            mimeType,
+            sizeBytes: file.size,
+          },
+          select: { id: true, originalName: true, mimeType: true, sizeBytes: true, status: true },
+        });
       });
     } catch (error) {
       await this.chatStorage.delete(storageKey);
@@ -1443,6 +1417,104 @@ async unassignConversation(userId: number, conversationId: number) {
     if (closedMessage) {
       await this.chatGateway.publishMessage(conversationId, closedMessage);
     }
+  }
+  private async assertCanReplyInTransaction(
+    tx: Prisma.TransactionClient,
+    userId: number,
+    conversationId: number,
+  ) {
+    const initialConversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: { branchId: true, customerId: true, assignedEmployeeId: true },
+    });
+    if (!initialConversation) throw new NotFoundException('Conversation not found');
+
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "User"
+      WHERE "id" = ${userId}
+      FOR UPDATE
+    `;
+    const actor = await tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        roleId: true,
+        role: { select: { name: true, isActive: true } },
+      },
+    });
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    if (actor.role.name === ROLE_NAMES.CUSTOMER) {
+      await tx.$queryRaw`
+        SELECT "id"
+        FROM "Role"
+        WHERE "id" = ${actor.roleId}
+        FOR UPDATE
+      `;
+      const currentActor = await tx.user.findUnique({
+        where: { id: userId },
+        select: { isActive: true, role: { select: { name: true, isActive: true } } },
+      });
+      if (!currentActor?.isActive || !currentActor.role.isActive || currentActor.role.name !== ROLE_NAMES.CUSTOMER) {
+        throw new ForbiddenException('Customer access changed during the operation');
+      }
+      if (initialConversation.customerId !== userId) {
+        throw new NotFoundException('Conversation not found');
+      }
+    } else {
+      await this.assertStaffMutationAccessInTransaction(
+        tx,
+        userId,
+        initialConversation.branchId,
+        'REPLY_CHATS',
+      );
+      if (
+        actor.role.name === ROLE_NAMES.EMPLOYEE &&
+        initialConversation.assignedEmployeeId !== userId
+      ) {
+        if (initialConversation.assignedEmployeeId === null) {
+          throw new ConflictException('Claim the conversation before replying');
+        }
+        throw new NotFoundException('Conversation not found');
+      }
+    }
+
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Conversation"
+      WHERE "id" = ${conversationId}
+      FOR UPDATE
+    `;
+    const conversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        id: true,
+        status: true,
+        messageSeq: true,
+        customerId: true,
+        branchId: true,
+        orderId: true,
+        assignedEmployeeId: true,
+      },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    if (conversation.status !== ConversationStatus.OPEN) {
+      throw new ConflictException('Conversation is closed');
+    }
+    if (actor.role.name === ROLE_NAMES.CUSTOMER && conversation.customerId !== userId) {
+      throw new NotFoundException('Conversation not found');
+    }
+    if (actor.role.name === ROLE_NAMES.EMPLOYEE && conversation.assignedEmployeeId !== userId) {
+      if (conversation.assignedEmployeeId === null) {
+        throw new ConflictException('Claim the conversation before replying');
+      }
+      throw new NotFoundException('Conversation not found');
+    }
+    return conversation;
   }
   private async assertStaffMutationAccessInTransaction(
     tx: Prisma.TransactionClient,
