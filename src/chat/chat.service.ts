@@ -1235,6 +1235,13 @@ async unassignConversation(userId: number, conversationId: number) {
     branchId: number,
     permissionCode: 'REPLY_CHATS' | 'MANAGE_CHATS',
   ) {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "User"
+      WHERE "id" = ${userId}
+      FOR UPDATE
+    `;
+
     const actor = await tx.user.findUnique({
       where: { id: userId },
       select: {
@@ -1267,6 +1274,15 @@ async unassignConversation(userId: number, conversationId: number) {
     }
 
     if (actor.role.name !== ROLE_NAMES.COMPANY_OWNER) {
+      await tx.$queryRaw`
+        SELECT "id"
+        FROM "UserBranch"
+        WHERE "userId" = ${userId}
+          AND "branchId" = ${branchId}
+          AND "endedAt" IS NULL
+        FOR UPDATE
+      `;
+
       const membership = await tx.userBranch.findFirst({
         where: { userId, branchId, endedAt: null, branch: { isActive: true } },
         select: { id: true },
