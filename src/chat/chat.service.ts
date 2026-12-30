@@ -73,9 +73,21 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     const results = await Promise.allSettled(
       attachments.map((attachment) => this.chatStorage.delete(attachment.storageKey)),
     );
+    const successfullyDeletedIds = attachments
+      .filter((_, index) => results[index].status === 'fulfilled')
+      .map((attachment) => attachment.id);
+    if (successfullyDeletedIds.length > 0) {
+      await this.prisma.messageAttachment.deleteMany({
+        where: {
+          id: { in: successfullyDeletedIds },
+          status: AttachmentStatus.DELETED,
+          messageId: null,
+        },
+      });
+    }
     return {
-      deleted: results.filter((result) => result.status === 'fulfilled').length,
-      failed: results.filter((result) => result.status === 'rejected').length,
+      deleted: successfullyDeletedIds.length,
+      failed: results.length - successfullyDeletedIds.length,
     };
   }
  async getConversations(
