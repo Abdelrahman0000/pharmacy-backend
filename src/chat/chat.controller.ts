@@ -16,6 +16,7 @@ import { GetMessagesQueryDto } from './dto/get-messages-query.dto.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { ChatService } from './chat.service.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
+import { AssignConversationDto } from './dto/assign-conversation.dto.js';
 type AuthenticatedRequest = Request & {
   user: {
     userId: number;
