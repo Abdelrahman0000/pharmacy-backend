@@ -5,7 +5,7 @@ export class GetMessagesQueryDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
   afterSeq?: number;
 
   @IsOptional()
