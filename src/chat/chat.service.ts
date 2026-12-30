@@ -500,55 +500,63 @@ export class ChatService {
     });
   }
 
-  async markAsRead(userId: number, conversationId: number) {
-  await this.chatAccess.assertCanView(userId, conversationId);
+  async markAsRead(
+    userId: number,
+    conversationId: number,
+    upToSeq?: number,
+  ) {
+    await this.chatAccess.assertCanView(userId, conversationId);
 
-  return this.prisma.$transaction(async (tx) => {
-    const conversation = await tx.conversation.findUnique({
-      where: { id: conversationId },
-      select: {
-        messageSeq: true,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const conversation = await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: { messageSeq: true },
+      });
+
+      if (!conversation) {
+        throw new NotFoundException('Conversation not found');
+      }
+
+      const targetSeq = Math.min(
+        upToSeq ?? conversation.messageSeq,
+        conversation.messageSeq,
+      );
+
+      const [readState] = await tx.$queryRaw<
+        Array<{
+          conversationId: number;
+          userId: number;
+          lastReadSeq: number;
+          updatedAt: Date;
+        }>
+      >\`
+        INSERT INTO "ConversationReadState"
+          ("conversationId", "userId", "lastReadSeq", "updatedAt")
+        VALUES (
+          \${conversationId},
+          \${userId},
+          \${targetSeq},
+          NOW()
+        )
+        ON CONFLICT ("conversationId", "userId")
+        DO UPDATE SET
+          "lastReadSeq" = GREATEST(
+            "ConversationReadState"."lastReadSeq",
+            EXCLUDED."lastReadSeq"
+          ),
+          "updatedAt" = NOW()
+        RETURNING
+          "conversationId",
+          "userId",
+          "lastReadSeq",
+          "updatedAt"
+      \`;
+
+      return readState;
     });
+  }
 
-    if (!conversation) {
-      throw new NotFoundException('Conversation not found');
-    }
-
-    const [readState] = await tx.$queryRaw<
-      Array<{
-        conversationId: number;
-        userId: number;
-        lastReadSeq: number;
-        updatedAt: Date;
-      }>
-    >`
-      INSERT INTO "ConversationReadState"
-        ("conversationId", "userId", "lastReadSeq", "updatedAt")
-      VALUES (
-        ${conversationId},
-        ${userId},
-        ${conversation.messageSeq},
-        NOW()
-      )
-      ON CONFLICT ("conversationId", "userId")
-      DO UPDATE SET
-        "lastReadSeq" = GREATEST(
-          "ConversationReadState"."lastReadSeq",
-          EXCLUDED."lastReadSeq"
-        ),
-        "updatedAt" = NOW()
-      RETURNING
-        "conversationId",
-        "userId",
-        "lastReadSeq",
-        "updatedAt"
-    `;
-
-    return readState;
-  });
-}
-async claimConversation(userId: number, conversationId: number) {
+  async claimConversation(userId: number, conversationId: number) {
   await this.chatAccess.assertCanClaim(userId, conversationId);
 
   return this.prisma.$transaction(async (tx) => {
