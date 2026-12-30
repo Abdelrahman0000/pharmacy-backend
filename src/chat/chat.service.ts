@@ -1165,6 +1165,7 @@ async unassignConversation(userId: number, conversationId: number) {
             conversationId,
             'unassigned',
             conversation.assignedEmployeeId,
+            now.getTime(),
           ].join(':'),
         }],
         skipDuplicates: true,
@@ -1211,7 +1212,7 @@ async unassignConversation(userId: number, conversationId: number) {
           type: 'CHAT_ASSIGNMENT',
           title: 'Conversation returned to queue',
           body: 'A conversation is available in your branch queue.',
-          dedupeKey: ['chat', conversationId, 'queue-returned', recipient.id, conversation.assignedEmployeeId].join(':'),
+          dedupeKey: ['chat', conversationId, 'queue-returned', recipient.id, now.getTime()].join(':'),
         })),
         skipDuplicates: true,
       });
