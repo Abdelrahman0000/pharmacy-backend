@@ -958,6 +958,7 @@ async assignConversation(
       select: {
         id: true,
         branchId: true,
+        orderId: true,
         status: true,
         assignedEmployeeId: true,
       },
@@ -1053,7 +1054,7 @@ async assignConversation(
       await tx.notification.createMany({
         data: assignmentRecipients.map((recipientId) => ({
           userId: recipientId,
-          orderId: null,
+          orderId: conversation.orderId,
           type: 'CHAT_ASSIGNMENT',
           title: 'Conversation assignment updated',
           body: 'A conversation assignment involving you has changed.',
@@ -1157,6 +1158,7 @@ async unassignConversation(userId: number, conversationId: number) {
       await tx.notification.createMany({
         data: [{
           userId: conversation.assignedEmployeeId,
+          orderId: conversation.orderId,
           type: 'CHAT_ASSIGNMENT',
           title: 'Conversation unassigned',
           body: 'A conversation assigned to you has returned to the branch queue.',
