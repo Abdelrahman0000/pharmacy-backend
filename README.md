@@ -376,3 +376,38 @@ being sent. No test performs a network call.
 | 7 | AI features | Planned |
 | 8 | Delivery | Planned |
 | 9 | Deeper multi-branch operations | Planned |
+## Order chat
+
+Customer conversations are created from an owned order. Customers can read and reply to their own conversation; employees can see assigned and unassigned conversations in their branches, while managers can see all conversations in their branches. Employees must claim an unassigned conversation before replying. Managers can claim, assign, unassign, close, and reopen conversations.
+
+Messages are ordered by a per-conversation sequence and accept a UUID `clientMessageId` for idempotency. REST is the source of truth and supports catch-up with `afterSeq` or history pagination with `beforeSeq`. The two cursors cannot be combined. Read state is monotonic and can be advanced with `upToSeq`.
+
+### Chat routes
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/chat/orders/:orderId` | Create or return the conversation for an owned order |
+| GET | `/chat/conversations` | List conversations visible to the authenticated user |
+| GET | `/chat/conversations/:conversationId/messages` | Read messages using `afterSeq` or `beforeSeq` |
+| POST | `/chat/conversations/:conversationId/messages` | Send a text or attachment-only message |
+| PATCH | `/chat/conversations/:conversationId/read` | Advance the read cursor with optional `upToSeq` |
+| POST | `/chat/conversations/:conversationId/attachments` | Upload one private attachment (multipart field `file`) |
+| GET | `/chat/attachments/:attachmentId` | Download an attached file after access checks |
+| GET | `/chat/staff/conversations` | List branch staff conversations |
+| GET | `/chat/staff/conversations/:conversationId/messages` | Read staff conversation messages |
+| POST | `/chat/staff/conversations/:conversationId/messages` | Staff reply |
+| PATCH | `/chat/staff/conversations/:conversationId/claim` | Claim an unassigned conversation |
+| PATCH | `/chat/staff/conversations/:conversationId/assign` | Manager assigns an employee (`employeeId`) |
+| PATCH | `/chat/staff/conversations/:conversationId/unassign` | Manager returns a conversation to the queue |
+| PATCH | `/chat/staff/conversations/:conversationId/close` | Manager closes a conversation |
+| PATCH | `/chat/staff/conversations/:conversationId/reopen` | Manager reopens a conversation |
+| POST | `/chat/staff/conversations/:conversationId/attachments` | Upload a staff attachment |
+| GET | `/chat/staff/attachments/:attachmentId` | Download an attached file as staff |
+
+Messages accept `body` (up to 2,000 characters), `clientMessageId` (UUID), and optional `attachmentIds` (up to four). A message must contain text or at least one attachment. Uploads are limited to 5 MB and are validated from their file signatures; supported formats are PDF, JPEG, PNG, and WebP. SVG is not accepted. Pending uploads are single-use and are cleaned up after 24 hours.
+
+### Chat storage
+
+Development and tests use private local storage by default. Set `CHAT_STORAGE_PATH` to a directory outside the public web root. Production defaults to the S3-compatible driver; configure `CHAT_S3_ENDPOINT`, `CHAT_S3_BUCKET`, `CHAT_S3_REGION`, `CHAT_S3_ACCESS_KEY_ID`, and `CHAT_S3_SECRET_ACCESS_KEY`. Cloudflare R2 can be used through its S3 endpoint. Do not expose the bucket publicly; downloads must go through the authenticated API.
+
+`CHAT_AUTO_CLOSE_DAYS` defaults to `7`. The API lazily closes an open conversation after the order's delivery completion window, and reopening resets that window. WebSocket real-time transport is a separate deployment requirement; REST catch-up remains the source of truth.
