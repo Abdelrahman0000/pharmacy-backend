@@ -622,6 +622,8 @@ export class ChatService {
     upToSeq?: number,
   ) {
     await this.chatAccess.assertCanView(userId, conversationId);
+    await this.closeExpiredConversation(conversationId);
+    await this.chatAccess.assertCanView(userId, conversationId);
 
     return this.prisma.$transaction(async (tx) => {
       const conversation = await tx.conversation.findUnique({
