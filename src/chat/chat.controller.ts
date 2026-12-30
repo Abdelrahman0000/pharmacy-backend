@@ -93,6 +93,7 @@ export class ChatController {
       conversationId,
       dto.body,
       dto.clientMessageId,
+      dto.attachmentIds,
     );
   }
 
