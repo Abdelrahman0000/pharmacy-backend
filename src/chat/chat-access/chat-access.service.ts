@@ -96,6 +96,39 @@ export class ChatAccessService {
     return { branchId: { in: branchIds } };
   }
 
+  async assertCanViewBranchQueue(userId: number, branchId: number) {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        roleId: true,
+        isActive: true,
+        role: { select: { name: true, isActive: true } },
+      },
+    });
+    if (!actor || !actor.isActive || !actor.role.isActive || !STAFF_ROLES.includes(actor.role.name)) {
+      throw new ForbiddenException('Staff access is required for the chat queue');
+    }
+    await this.assertPermission(actor.roleId, 'VIEW_CHATS');
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: branchId, isActive: true },
+      select: { id: true },
+    });
+    if (!branch) throw new NotFoundException('Branch not found');
+    if (actor.role.name === ROLE_NAMES.COMPANY_OWNER) return true;
+    const membership = await this.prisma.userBranch.findFirst({
+      where: {
+        userId,
+        branchId,
+        endedAt: null,
+        branch: { isActive: true },
+        ...(actor.role.name === ROLE_NAMES.EMPLOYEE ? { isOnDuty: true } : {}),
+      },
+      select: { id: true },
+    });
+    if (!membership) throw new NotFoundException('Branch queue not found');
+    return true;
+  }
   private async assertPermission(roleId: number, permission: ChatPermission) {
     const permissionRecord = await this.prisma.rolePermission.findFirst({
       where: {
