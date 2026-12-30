@@ -49,31 +49,34 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
 
   async cleanupExpiredPendingAttachments() {
     const expiredBefore = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const expired = await this.prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ id: number }>>`
-        SELECT "id"
+    const attachments = await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: number; storageKey: string }>>`
+        SELECT "id", "storageKey"
         FROM "MessageAttachment"
-        WHERE "status" = 'PENDING'::"AttachmentStatus"
+        WHERE (
+          "status" = 'PENDING'::"AttachmentStatus"
           AND "createdAt" < ${expiredBefore}
+        ) OR "status" = 'DELETED'::"AttachmentStatus"
         ORDER BY "createdAt" ASC
         LIMIT 100
         FOR UPDATE SKIP LOCKED
       `;
-      if (rows.length === 0) return 0;
-      const attachments = await tx.messageAttachment.findMany({
-        where: { id: { in: rows.map((row) => row.id) }, status: AttachmentStatus.PENDING },
-        select: { id: true, storageKey: true },
-      });
-      for (const attachment of attachments) {
-        await this.chatStorage.delete(attachment.storageKey);
-      }
+      if (rows.length === 0) return [];
+      const ids = rows.map((row) => row.id);
       await tx.messageAttachment.updateMany({
-        where: { id: { in: attachments.map((item) => item.id) }, status: AttachmentStatus.PENDING },
+        where: { id: { in: ids }, status: AttachmentStatus.PENDING },
         data: { status: AttachmentStatus.DELETED },
       });
-      return attachments.length;
+      return rows;
     });
-    return { deleted: expired };
+
+    const results = await Promise.allSettled(
+      attachments.map((attachment) => this.chatStorage.delete(attachment.storageKey)),
+    );
+    return {
+      deleted: results.filter((result) => result.status === 'fulfilled').length,
+      failed: results.filter((result) => result.status === 'rejected').length,
+    };
   }
  async getConversations(
   userId: number,
