@@ -23,6 +23,6 @@ import { ChatAccessService } from './chat-access/chat-access.service.js';
   ],
   controllers: [ChatController, ChatStaffController],
   providers: [ChatService, ChatAccessService, ChatStorageService, ChatGateway],
-  exports: [ChatAccessService],
+  exports: [ChatService, ChatAccessService],
 })
 export class ChatModule {}
