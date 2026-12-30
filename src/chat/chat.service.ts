@@ -678,6 +678,19 @@ export class ChatService {
   await this.chatAccess.assertCanClaim(userId, conversationId);
 
   return this.prisma.$transaction(async (tx) => {
+    const initialConversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: { branchId: true },
+    });
+    if (!initialConversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+    await this.assertStaffMutationAccessInTransaction(
+      tx,
+      userId,
+      initialConversation.branchId,
+      'REPLY_CHATS',
+    );
     await tx.$queryRaw`
       SELECT "id"
       FROM "Conversation"
@@ -740,6 +753,19 @@ async assignConversation(
   await this.chatAccess.assertCanManage(userId, conversationId);
 
   return this.prisma.$transaction(async (tx) => {
+    const initialConversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: { branchId: true },
+    });
+    if (!initialConversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+    await this.assertStaffMutationAccessInTransaction(
+      tx,
+      userId,
+      initialConversation.branchId,
+      'MANAGE_CHATS',
+    );
     await tx.$queryRaw`
       SELECT "id"
       FROM "Conversation"
@@ -870,6 +896,19 @@ async unassignConversation(userId: number, conversationId: number) {
   await this.chatAccess.assertCanManage(userId, conversationId);
 
   return this.prisma.$transaction(async (tx) => {
+    const initialConversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: { branchId: true },
+    });
+    if (!initialConversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+    await this.assertStaffMutationAccessInTransaction(
+      tx,
+      userId,
+      initialConversation.branchId,
+      'MANAGE_CHATS',
+    );
     await tx.$queryRaw`
       SELECT "id"
       FROM "Conversation"
@@ -953,7 +992,20 @@ async unassignConversation(userId: number, conversationId: number) {
     await this.chatAccess.assertCanManage(userId, conversationId);
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`
+      const initialConversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: { branchId: true },
+    });
+    if (!initialConversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+    await this.assertStaffMutationAccessInTransaction(
+      tx,
+      userId,
+      initialConversation.branchId,
+      'MANAGE_CHATS',
+    );
+    await tx.$queryRaw`
         SELECT "id"
         FROM "Conversation"
         WHERE "id" = ${conversationId}
@@ -1009,7 +1061,20 @@ async unassignConversation(userId: number, conversationId: number) {
     await this.chatAccess.assertCanManage(userId, conversationId);
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`
+      const initialConversation = await tx.conversation.findUnique({
+      where: { id: conversationId },
+      select: { branchId: true },
+    });
+    if (!initialConversation) {
+      throw new NotFoundException('Conversation not found');
+    }
+    await this.assertStaffMutationAccessInTransaction(
+      tx,
+      userId,
+      initialConversation.branchId,
+      'MANAGE_CHATS',
+    );
+    await tx.$queryRaw`
         SELECT "id"
         FROM "Conversation"
         WHERE "id" = ${conversationId}
