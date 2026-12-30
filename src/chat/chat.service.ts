@@ -1627,7 +1627,7 @@ async unassignConversation(userId: number, conversationId: number) {
           order: { select: { deliveredAt: true, cancelledAt: true } },
         },
       });
-      if (!isExpired(conversation)) return null;
+      if (!conversation || !isExpired(conversation)) return null;
 
       const now = new Date();
       const nextSeq = conversation.messageSeq + 1;
