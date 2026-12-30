@@ -177,7 +177,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       unreadPageIds = pageRows.map((row) => row.id);
       unreadTotal = Number(countRows[0]?.total ?? 0);
     }
-    conditions.push({ id: { in: unreadPageIds } });
+    conditions.push({ id: { in: unreadPageIds ?? [] } });
   }
   const where: Prisma.ConversationWhereInput = { AND: conditions };
 
