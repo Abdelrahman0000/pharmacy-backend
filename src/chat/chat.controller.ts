@@ -1,6 +1,8 @@
 import {
   Body,
   Controller,
+  Body,
+  Patch,
   Get,
   Param,
   ParseIntPipe,
@@ -15,6 +17,7 @@ import { ChatService } from './chat.service.js';
 import { GetConversationsQueryDto } from './dto/get-conversations-query.dto.js';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
+import { MarkAsReadDto } from './dto/mark-as-read.dto.js';
 
 type AuthenticatedRequest = Request & {
   user: {
@@ -59,6 +62,19 @@ export class ChatController {
       query.afterSeq,
       query.beforeSeq,
       query.limit,
+    );
+  }
+
+  @Patch('conversations/:conversationId/read')
+  markAsRead(
+    @Req() req: AuthenticatedRequest,
+    @Param('conversationId', ParseIntPipe) conversationId: number,
+    @Body() dto: MarkAsReadDto,
+  ) {
+    return this.chatService.markAsRead(
+      req.user.userId,
+      conversationId,
+      dto.upToSeq,
     );
   }
 
