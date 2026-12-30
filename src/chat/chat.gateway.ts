@@ -11,15 +11,14 @@ import type { Server, Socket } from 'socket.io';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
-const allowedOrigins = (process.env.FRONTEND_URL ?? '')
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+import { buildCorsOptions } from '../config/cors.js';
 
 @WebSocketGateway({
   namespace: '/chat',
   cors: {
-    origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+    origin: (origin, callback) => {
+      buildCorsOptions(process.env).origin(origin, callback);
+    },
     credentials: true,
   },
 })
