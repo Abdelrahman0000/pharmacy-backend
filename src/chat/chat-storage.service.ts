@@ -84,6 +84,15 @@ export class ChatStorageService {
       throw new Error('Invalid storage key');
     }
     const url = new URL(endpoint);
+    if (
+      (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error('S3 chat storage endpoint must be a clean HTTPS URL in production');
+    }
     url.pathname = `${url.pathname.replace(/\/$/, '')}/${bucket}/${storageKey}`;
     const payloadHash = createHash('sha256').update(body ?? Buffer.alloc(0)).digest('hex');
     const now = new Date();
