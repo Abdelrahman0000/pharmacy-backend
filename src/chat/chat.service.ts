@@ -1402,6 +1402,131 @@ async unassignConversation(userId: number, conversationId: number) {
   }
 
 
+  async unassignForEmployee(
+    tx: Prisma.TransactionClient,
+    employeeId: number,
+    branchIds: number[],
+    reason: 'EMPLOYEE_MOVED' | 'EMPLOYEE_DEACTIVATED',
+  ): Promise<number[]> {
+    const scopedBranchIds = [...new Set(branchIds)].sort((a, b) => a - b);
+    if (scopedBranchIds.length === 0) return [];
+
+    const conversations = await tx.$queryRaw<Array<{
+      id: number;
+      branchId: number;
+      orderId: number | null;
+      assignmentId: number | null;
+    }>>`
+      SELECT
+        c."id",
+        c."branchId",
+        c."orderId",
+        ca."id" AS "assignmentId"
+      FROM "Conversation" c
+      LEFT JOIN "ConversationAssignment" ca
+        ON ca."conversationId" = c."id"
+        AND ca."employeeId" = ${employeeId}
+        AND ca."endedAt" IS NULL
+      WHERE c."assignedEmployeeId" = ${employeeId}
+        AND c."branchId" IN (${Prisma.join(scopedBranchIds)})
+        AND c."status" = 'OPEN'::"ConversationStatus"
+      ORDER BY c."id" ASC
+      FOR UPDATE OF c
+    `;
+    if (conversations.length === 0) return [];
+
+    const now = new Date();
+    for (const conversation of conversations) {
+      await tx.conversationAssignment.updateMany({
+        where: {
+          conversationId: conversation.id,
+          employeeId,
+          endedAt: null,
+        },
+        data: { endedAt: now, endReason: reason },
+      });
+      await tx.conversation.update({
+        where: { id: conversation.id },
+        data: { assignedEmployeeId: null },
+      });
+      await this.createSystemMessage(
+        tx,
+        conversation.id,
+        reason === 'EMPLOYEE_MOVED'
+          ? 'تم إرجاع المحادثة إلى قائمة انتظار الفرع بعد انتقال المسؤول إلى فرع آخر.'
+          : 'تم إرجاع المحادثة إلى قائمة انتظار الفرع بعد إنهاء تعيين المسؤول.',
+      );
+    }
+
+    const managers = await tx.user.findMany({
+      where: {
+        isActive: true,
+        id: { not: employeeId },
+        role: {
+          isActive: true,
+          name: {
+            in: [
+              ROLE_NAMES.BRANCH_MANAGER,
+              ROLE_NAMES.MULTI_BRANCH_MANAGER,
+              ROLE_NAMES.COMPANY_OWNER,
+            ],
+          },
+        },
+        branches: {
+          some: {
+            branchId: { in: scopedBranchIds },
+            endedAt: null,
+            branch: { isActive: true },
+          },
+        },
+      },
+      select: {
+        id: true,
+        branches: {
+          where: { branchId: { in: scopedBranchIds }, endedAt: null },
+          select: { branchId: true },
+        },
+      },
+    });
+
+    const notificationDrafts = conversations.flatMap((conversation) =>
+      managers
+        .filter((manager) => manager.branches.some((branch) => branch.branchId === conversation.branchId))
+        .map((manager) => ({
+          userId: manager.id,
+          orderId: conversation.orderId,
+          type: 'CHAT_ASSIGNMENT',
+          title: 'Conversation returned to branch queue',
+          body: 'A staff assignment ended and the conversation is available in the branch queue.',
+          dedupeKey: [
+            'chat',
+            conversation.id,
+            'staff-unassigned',
+            reason,
+            conversation.assignmentId ?? now.getTime(),
+            manager.id,
+          ].join(':'),
+        })),
+    );
+    if (notificationDrafts.length > 0) {
+      await tx.notification.createMany({ data: notificationDrafts, skipDuplicates: true });
+    }
+
+    return conversations.map((conversation) => conversation.id);
+  }
+
+  async revokeStaffAccess(userId: number, conversationIds: number[]) {
+    await this.chatGateway.revokeUserRooms(userId);
+    for (const conversationId of conversationIds) {
+      if (await this.chatGateway.refreshConversationAccess(conversationId)) {
+        this.chatGateway.publishAssignmentChanged(conversationId, { assignedEmployeeId: null });
+      }
+      await this.chatGateway.publishQueueUpdateForConversation(conversationId, {
+        type: 'STAFF_ACCESS_CHANGED',
+        assignedEmployeeId: null,
+      });
+    }
+  }
   private async createSystemMessage(
     tx: Prisma.TransactionClient,
     conversationId: number,
