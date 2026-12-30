@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import {
   Injectable,
   NotFoundException,
@@ -21,6 +22,7 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly chatAccess: ChatAccessService,
+    private readonly configService: ConfigService,
   ) {}
 
  async getConversations(
@@ -285,6 +287,7 @@ export class ChatService {
     beforeSeq?: number,
     limit = 30,
   ) {
+    await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanView(
       userId,
       conversationId,
@@ -370,6 +373,7 @@ export class ChatService {
     body: string,
     clientMessageId: string,
   ) {
+    await this.closeExpiredConversation(conversationId);
     await this.chatAccess.assertCanReply(
       userId,
       conversationId,
@@ -1025,6 +1029,80 @@ async unassignConversation(userId: number, conversationId: number) {
         type: MessageType.SYSTEM,
         body,
       },
+    });
+  }
+
+  private async closeExpiredConversation(conversationId: number) {
+    const configuredDays = Number(
+      this.configService.get<string>('CHAT_AUTO_CLOSE_DAYS') ?? '7',
+    );
+    const autoCloseDays =
+      Number.isInteger(configuredDays) && configuredDays > 0
+        ? configuredDays
+        : 7;
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw\`
+        SELECT "id"
+        FROM "Conversation"
+        WHERE "id" = \${conversationId}
+        FOR UPDATE
+      \`;
+
+      const conversation = await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: {
+          id: true,
+          status: true,
+          messageSeq: true,
+          order: {
+            select: {
+              deliveredAt: true,
+            },
+          },
+        },
+      });
+
+      if (
+        !conversation ||
+        conversation.status !== ConversationStatus.OPEN ||
+        !conversation.order?.deliveredAt
+      ) {
+        return;
+      }
+
+      const closeAt = new Date(
+        conversation.order.deliveredAt.getTime() +
+          autoCloseDays * 24 * 60 * 60 * 1000,
+      );
+
+      if (Date.now() < closeAt.getTime()) {
+        return;
+      }
+
+      const now = new Date();
+      const nextSeq = conversation.messageSeq + 1;
+
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          status: ConversationStatus.CLOSED,
+          closedAt: now,
+          closedById: null,
+          closeReason: ConversationCloseReason.ORDER_FINISHED,
+          messageSeq: nextSeq,
+          lastMessageAt: now,
+        },
+      });
+
+      await tx.message.create({
+        data: {
+          conversationId,
+          seq: nextSeq,
+          type: MessageType.SYSTEM,
+          body: 'أُغلقت المحادثة تلقائيًا بعد انتهاء فترة المتابعة للطلب.',
+        },
+      });
     });
   }
 }
