@@ -1448,6 +1448,7 @@ async unassignConversation(userId: number, conversationId: number) {
       throw new ForbiddenException('User is inactive or unavailable');
     }
 
+    let effectiveRoleName = actor.role.name;
     if (actor.role.name === ROLE_NAMES.CUSTOMER) {
       await tx.$queryRaw`
         SELECT "id"
@@ -1462,6 +1463,7 @@ async unassignConversation(userId: number, conversationId: number) {
       if (!currentActor?.isActive || !currentActor.role.isActive || currentActor.role.name !== ROLE_NAMES.CUSTOMER) {
         throw new ForbiddenException('Customer access changed during the operation');
       }
+      effectiveRoleName = currentActor.role.name;
       if (initialConversation.customerId !== userId) {
         throw new NotFoundException('Conversation not found');
       }
@@ -1472,6 +1474,11 @@ async unassignConversation(userId: number, conversationId: number) {
         initialConversation.branchId,
         'REPLY_CHATS',
       );
+      const currentActor = await tx.user.findUnique({
+        where: { id: userId },
+        select: { role: { select: { name: true } } },
+      });
+      effectiveRoleName = currentActor?.role.name ?? '';
       if (
         actor.role.name === ROLE_NAMES.EMPLOYEE &&
         initialConversation.assignedEmployeeId !== userId
@@ -1505,10 +1512,10 @@ async unassignConversation(userId: number, conversationId: number) {
     if (conversation.status !== ConversationStatus.OPEN) {
       throw new ConflictException('Conversation is closed');
     }
-    if (actor.role.name === ROLE_NAMES.CUSTOMER && conversation.customerId !== userId) {
+    if (effectiveRoleName === ROLE_NAMES.CUSTOMER && conversation.customerId !== userId) {
       throw new NotFoundException('Conversation not found');
     }
-    if (actor.role.name === ROLE_NAMES.EMPLOYEE && conversation.assignedEmployeeId !== userId) {
+    if (effectiveRoleName === ROLE_NAMES.EMPLOYEE && conversation.assignedEmployeeId !== userId) {
       if (conversation.assignedEmployeeId === null) {
         throw new ConflictException('Claim the conversation before replying');
       }
