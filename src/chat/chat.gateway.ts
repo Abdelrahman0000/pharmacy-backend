@@ -8,7 +8,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { JwtService } from '@nestjs/jwt';
-import { Server, Socket } from 'socket.io';
+import type { Server, Socket } from 'socket.io';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
@@ -84,6 +84,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: { conversationId?: number },
   ) {
     const conversationId = Number(payload?.conversationId);
+    if (!Number.isInteger(client.data.userId)) {
+      client.disconnect(true);
+      return;
+    }
     if (!Number.isInteger(conversationId) || conversationId < 1) {
       client.emit('chat:error', { code: 'INVALID_CONVERSATION_ID' });
       return;
