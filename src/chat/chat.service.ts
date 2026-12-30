@@ -1443,6 +1443,7 @@ async unassignConversation(userId: number, conversationId: number) {
           body: 'تم إغلاق المحادثة بواسطة الإدارة.',
         },
       });
+      await this.advanceReadCursor(tx, conversationId, userId, nextSeq);
 
       return { conversation: updatedConversation, message };
     });
@@ -1522,6 +1523,7 @@ async unassignConversation(userId: number, conversationId: number) {
           body: 'تم إعادة فتح المحادثة بواسطة الإدارة.',
         },
       });
+      await this.advanceReadCursor(tx, conversationId, userId, nextSeq);
 
       return { conversation: updatedConversation, message };
     });
