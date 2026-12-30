@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Body,
   Get,
   Param,
   ParseIntPipe,
@@ -17,6 +18,7 @@ import { AssignConversationDto } from './dto/assign-conversation.dto.js';
 import { GetConversationsQueryDto } from './dto/get-conversations-query.dto.js';
 import { GetMessagesQueryDto } from './dto/get-messages-query.dto.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
+import { MarkAsReadDto } from './dto/mark-as-read.dto.js';
 
 type AuthenticatedRequest = Request & {
   user: {
@@ -74,8 +76,13 @@ export class ChatStaffController {
   markAsRead(
     @Req() req: AuthenticatedRequest,
     @Param('conversationId', ParseIntPipe) conversationId: number,
+    @Body() dto: MarkAsReadDto,
   ) {
-    return this.chatService.markAsRead(req.user.userId, conversationId);
+    return this.chatService.markAsRead(
+      req.user.userId,
+      conversationId,
+      dto.upToSeq,
+    );
   }
 
   @Patch('conversations/:conversationId/claim')
