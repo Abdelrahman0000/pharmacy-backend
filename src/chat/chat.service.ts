@@ -1378,7 +1378,7 @@ async unassignConversation(userId: number, conversationId: number) {
         ? configuredDays
         : 7;
 
-    await this.prisma.$transaction(async (tx) => {
+    const closedMessage = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
         SELECT "id"
         FROM "Conversation"
@@ -1409,7 +1409,7 @@ async unassignConversation(userId: number, conversationId: number) {
         conversation.status !== ConversationStatus.OPEN ||
         !completionAt
       ) {
-        return;
+        return null;
       }
 
       const closeAt = new Date(
@@ -1418,7 +1418,7 @@ async unassignConversation(userId: number, conversationId: number) {
       );
 
       if (Date.now() < closeAt.getTime()) {
-        return;
+        return null;
       }
 
       const now = new Date();
@@ -1436,7 +1436,7 @@ async unassignConversation(userId: number, conversationId: number) {
         },
       });
 
-      await tx.message.create({
+      return tx.message.create({
         data: {
           conversationId,
           seq: nextSeq,
@@ -1445,6 +1445,9 @@ async unassignConversation(userId: number, conversationId: number) {
         },
       });
     });
+    if (closedMessage) {
+      this.chatGateway.publishMessage(conversationId, closedMessage);
+    }
   }
   private async assertStaffMutationAccessInTransaction(
     tx: Prisma.TransactionClient,
