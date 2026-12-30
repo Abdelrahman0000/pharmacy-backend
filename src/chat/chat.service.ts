@@ -632,13 +632,13 @@ export class ChatService {
           lastReadSeq: number;
           updatedAt: Date;
         }>
-      >\`
+      >`
         INSERT INTO "ConversationReadState"
           ("conversationId", "userId", "lastReadSeq", "updatedAt")
         VALUES (
-          \${conversationId},
-          \${userId},
-          \${targetSeq},
+          ${conversationId},
+          ${userId},
+          ${targetSeq},
           NOW()
         )
         ON CONFLICT ("conversationId", "userId")
@@ -653,7 +653,7 @@ export class ChatService {
           "userId",
           "lastReadSeq",
           "updatedAt"
-      \`;
+      `;
 
       return readState;
     });
@@ -1082,12 +1082,12 @@ async unassignConversation(userId: number, conversationId: number) {
         : 7;
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw\`
+      await tx.$queryRaw`
         SELECT "id"
         FROM "Conversation"
-        WHERE "id" = \${conversationId}
+        WHERE "id" = ${conversationId}
         FOR UPDATE
-      \`;
+      `;
 
       const conversation = await tx.conversation.findUnique({
         where: { id: conversationId },
