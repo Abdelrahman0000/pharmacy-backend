@@ -227,11 +227,11 @@ export class InventoryService {
   }
 
   async stockTransfer(
-    createdById: number,
     sourceBranchId: number,
     destinationBranchId: number,
     batchId: number,
     quantity: number,
+    createdById?: number,
   ) {
     this.validatePositiveQuantity(quantity);
 
@@ -280,7 +280,7 @@ export class InventoryService {
                 quantity,
                 quantityBefore: deductFromInventory.quantityBefore,
                 quantityAfter: deductFromInventory.quantityAfter,
-                createdById,
+                ...(createdById !== undefined ? { createdById } : {}),
               },
             });
 
@@ -291,7 +291,7 @@ export class InventoryService {
                 quantity,
                 quantityBefore: addToInventory.quantity - quantity,
                 quantityAfter: addToInventory.quantity,
-                createdById,
+                ...(createdById !== undefined ? { createdById } : {}),
               },
             });
 

@@ -694,11 +694,11 @@ export class StockRequestsService {
     this.assertBranchAccess(actor, destinationBranchId);
 
     return this.inventoryService.stockTransfer(
-      actor.id,
       sourceBranchId,
       destinationBranchId,
       batchId,
       quantity,
+      actor.id,
     );
   }
 
