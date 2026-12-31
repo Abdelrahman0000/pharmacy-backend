@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import {
   Injectable,
   NotFoundException,
@@ -22,6 +23,7 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly chatAccess: ChatAccessService,
+    private readonly configService: ConfigService,
     private readonly chatRealtime: ChatRealtimeService,
   ) {}
 
