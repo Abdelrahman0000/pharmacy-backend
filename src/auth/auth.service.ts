@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  UnauthorizedException,
   Injectable,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -82,7 +83,7 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new BadRequestException('Authenticated user no longer exists');
+      throw new UnauthorizedException();
     }
 
     const isOwner = user.role.name === 'COMPANY_OWNER';
