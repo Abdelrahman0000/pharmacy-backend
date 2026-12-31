@@ -1055,7 +1055,9 @@ export class DeliveryService {
               dto.branchId,
             );
 
-            if (!eligibleDrivers.some((driver) => driver.userId === dto.driverId)) {
+            if (
+              !eligibleDrivers.some((driver) => driver.userId === dto.driverId)
+            ) {
               throw new BadRequestException(
                 'Driver is not eligible or already has an active trip',
               );
