@@ -288,7 +288,7 @@ describe('AuthService.getSession', () => {
     await grantPermissions(prisma, role.id, ['VIEW_ORDERS', 'MANAGE_ORDERS']);
     const user = await createUser(prisma, role.id);
     const branch = await createBranch(prisma);
-    await assignBranch(prisma, user.id, branch.id, { isOnDuty: true });
+    await assignBranch(prisma, user.id, branch.id, true);
     const jobTitle = await prisma.jobTitle.create({
       data: { name: 'PHARMACIST', isActive: true },
     });
