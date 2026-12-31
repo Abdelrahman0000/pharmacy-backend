@@ -405,11 +405,15 @@ export class SalesService {
             });
 
             for (const item of allocatedItems) {
-              await this.inventoryService.stockOutWithTransaction(tx, {
-                branchId: data.branchId,
-                batchId: item.batchId,
-                quantity: item.quantity,
-              });
+              await this.inventoryService.stockOutWithTransaction(
+                tx,
+                {
+                  branchId: data.branchId,
+                  batchId: item.batchId,
+                  quantity: item.quantity,
+                },
+                userId,
+              );
             }
 
             await tx.salesItem.createMany({
