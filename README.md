@@ -385,3 +385,37 @@ being sent. No test performs a network call.
 | 7 | AI features | Planned |
 | 8 | Delivery | Planned |
 | 9 | Deeper multi-branch operations | Planned |
+## Order chat
+
+Customer conversations are created from an owned order. Customers can read and reply to their own conversation; employees can see assigned and unassigned conversations in their active branches, while managers can see all conversations in their active branches. Employees must claim an unassigned conversation before replying. Managers can claim, assign, unassign, close, and reopen conversations. `UserBranch.isOnDuty` controls who receives queue notifications and who can subscribe to the real-time branch queue; active branch membership controls REST visibility and claim/reply access.
+
+Messages are ordered by a per-conversation sequence and accept a UUID `clientMessageId` for idempotency. REST is the source of truth and supports catch-up with `afterSeq` or history pagination with `beforeSeq`. The two cursors cannot be combined. Read state is monotonic and can be advanced with `upToSeq`.
+
+### Chat routes
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/chat/orders/:orderId/conversation` | Create or return the conversation for an owned order |
+| GET | `/chat/conversations` | List the customer's conversations (`status`, `orderId`, `page`, `limit`) |
+| GET | `/chat/conversations/:conversationId` | Read customer-safe conversation and order details |
+| GET | `/chat/conversations/:conversationId/messages` | Read messages using `afterSeq` or `beforeSeq` |
+| POST | `/chat/conversations/:conversationId/messages` | Send a text message |
+| PATCH | `/chat/conversations/:conversationId/read` | Advance the read cursor with optional `upToSeq` |
+| GET | `/chat/staff/conversations` | List staff conversations (`status`, `assigned=me\|unassigned\|any`, `branchId`, `unreadOnly`, `page`, `limit`) |
+| GET | `/chat/staff/conversations/:conversationId` | Read staff conversation, customer basics, and order details |
+| GET | `/chat/staff/conversations/:conversationId/messages` | Read staff conversation messages |
+| POST | `/chat/staff/conversations/:conversationId/messages` | Staff reply |
+| PATCH | `/chat/staff/conversations/:conversationId/read` | Advance the staff read cursor with optional `upToSeq` |
+| PATCH | `/chat/staff/conversations/:conversationId/claim` | Claim an unassigned conversation |
+| PATCH | `/chat/staff/conversations/:conversationId/assign` | Manager assigns an employee (`employeeId`) |
+| PATCH | `/chat/staff/conversations/:conversationId/unassign` | Manager returns a conversation to the queue |
+| PATCH | `/chat/staff/conversations/:conversationId/close` | Manager closes a conversation |
+| PATCH | `/chat/staff/conversations/:conversationId/reopen` | Manager reopens a conversation |
+
+Customer and staff routes are role-separated. Customer list filters are `status` and `orderId`; staff list filters are `status`, `assigned`, `branchId`, and `unreadOnly`.
+
+Staff assignment is released in the same transaction when an employee is deactivated or transferred out of a branch, or when a branch manager's assignment ends. The conversation receives a system message, branch management is notified, and the affected user's chat rooms are revoked after commit.
+
+Messages are text-only and accept `body` (up to 2,000 characters) and `clientMessageId` (UUID). A message must contain non-whitespace text.
+
+`CHAT_AUTO_CLOSE_DAYS` defaults to `7`. The API lazily closes an open conversation for customer replies after the order's terminal event (delivery or cancellation) plus the configured window; reopening resets the window. Staff replies do not trigger this customer auto-close rule. Socket.IO is available at the `/chat` namespace. Clients authenticate with `{ auth: { token } }`, then emit `chat:join` or `chat:leave` with a `conversationId`. On-duty employees and branch managers can subscribe to a branch queue with `chat:queue:join` or `chat:queue:leave` and a `branchId`. The server emits `chat:message`, `chat:assignment`, `chat:read`, `chat:conversation:updated`, `chat:new-conversation`, `chat:queue:updated`, `chat:access-revoked`, `auth:error`, and `auth:expired`; message sends remain REST operations and REST catch-up with `afterSeq` remains the source of truth. Persistent Socket.IO connections require a long-running Node.js host; a serverless function deployment cannot provide the real-time transport.

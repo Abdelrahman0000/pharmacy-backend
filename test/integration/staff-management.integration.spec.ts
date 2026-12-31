@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 
 import { NotificationsService } from '../../src/notifications/notifications.service.js';
+import type { ChatService } from '../../src/chat/chat.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { BranchManagersService } from '../../src/staff/branch-managers.service.js';
 import { EmployeesService } from '../../src/staff/employees.service.js';
@@ -28,13 +29,19 @@ const prisma = createClient();
 const notifications = new NotificationsService(
   prisma as unknown as PrismaService,
 );
+const chat = {
+  unassignForEmployee: async () => [],
+  revokeStaffAccess: async () => undefined,
+} as unknown as ChatService;
 const branchManagers = new BranchManagersService(
   prisma as unknown as PrismaService,
   notifications,
+  chat,
 );
 const employees = new EmployeesService(
   prisma as unknown as PrismaService,
   notifications,
+  chat,
 );
 
 let roles: Record<string, { id: number; name: string }>;

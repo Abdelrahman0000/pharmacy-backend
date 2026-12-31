@@ -1,13 +1,13 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
-import { PrismaService } from '../../prisma/prisma.service.js';
+import { ChatAuthService } from '../../chat/chat-auth.service.js';
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     configService: ConfigService,
-    private readonly prisma: PrismaService,
+    private readonly chatAuth: ChatAuthService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -17,42 +17,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: { sub: number }) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
-      select: {
-        id: true,
-        isActive: true,
-        roleId: true,
-        role: {
-          select: {
-            name: true,
-            isActive: true,
-          },
-        },
-        branches: {
-          where: {
-            endedAt: null,
-          },
-          select: {
-            branchId: true,
-          },
-        },
-      },
-    });
-
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException();
-    }
-
-    if (!user.role.isActive) {
-      throw new UnauthorizedException('Role is deactivated');
-    }
-
-    return {
-      userId: user.id,
-      roleId: user.roleId,
-      role: user.role.name,
-      branchIds: user.branches.map((branch) => branch.branchId),
-    };
+    return this.chatAuth.loadActiveUser(payload.sub);
   }
 }
