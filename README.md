@@ -70,7 +70,15 @@ npm run start:dev
 
 Prisma is configured through `prisma7.config.ts`, so the `--config` flag is needed on every Prisma command. The generated client is written to `src/generated/prisma` and is git ignored, so it has to be generated after a fresh clone.
 
-The database also needs the role and permission records the app expects before the first sign-in.
+The database also needs the role, permission and core job-title records the app expects before staff can use the API.
+
+Run the idempotent seed after applying migrations:
+
+```bash
+npx prisma db seed --config prisma7.config.ts
+```
+
+The seed creates and activates the `BRANCH_MANAGER` and `DELIVERY_AGENT` job titles. It does not create staff accounts or assign job titles to users.
 
 ## Project structure
 
