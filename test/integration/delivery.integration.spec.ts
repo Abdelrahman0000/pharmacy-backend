@@ -202,6 +202,42 @@ describe('Delivery zones and rates', () => {
 });
 
 describe('Driver availability', () => {
+  it('returns eligible drivers with only the dispatcher fields', async () => {
+    const drivers = await delivery.findEligibleDrivers(
+      fixture.managerId,
+      fixture.branchId,
+    );
+
+    expect(drivers).toEqual([
+      {
+        id: fixture.driverId,
+        name: expect.any(String),
+        phone: expect.any(String),
+      },
+    ]);
+  });
+
+  it('rejects a branch outside the manager scope', async () => {
+    const otherBranch = await createBranch(prisma);
+
+    await expect(
+      delivery.findEligibleDrivers(fixture.managerId, otherBranch.id),
+    ).rejects.toThrow('You are not allowed to access this branch');
+  });
+
+  it('does not return a driver who already has an active trip', async () => {
+    const order = await readyOrder();
+    await delivery.createTrip(fixture.managerId, {
+      branchId: fixture.branchId,
+      driverId: fixture.driverId,
+      orderIds: [order.id],
+    });
+
+    expect(
+      await delivery.findEligibleDrivers(fixture.managerId, fixture.branchId),
+    ).toEqual([]);
+  });
+
   it('counts only on-duty delivery agents without an active trip', async () => {
     expect(await delivery.countAvailableDrivers(fixture.branchId)).toBe(1);
 

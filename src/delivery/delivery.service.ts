@@ -870,17 +870,18 @@ export class DeliveryService {
       ),
     };
   }
-  async countAvailableDrivers(branchId: number) {
-    const drivers = await this.prisma.userBranch.findMany({
+  private findEligibleDriverAssignments(
+    tx: Prisma.TransactionClient,
+    branchId: number,
+  ) {
+    return tx.userBranch.findMany({
       where: {
         branchId,
         endedAt: null,
         isOnDuty: true,
         user: {
           isActive: true,
-          role: {
-            isActive: true,
-          },
+          role: { isActive: true },
           jobTitles: {
             some: {
               endedAt: null,
@@ -893,7 +894,11 @@ export class DeliveryService {
           drivenTrips: {
             none: {
               status: {
-                in: ['PLANNED', 'IN_PROGRESS', 'RETURNING'],
+                in: [
+                  DeliveryTripStatus.PLANNED,
+                  DeliveryTripStatus.IN_PROGRESS,
+                  DeliveryTripStatus.RETURNING,
+                ],
               },
             },
           },
@@ -901,10 +906,82 @@ export class DeliveryService {
       },
       select: {
         userId: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+          },
+        },
+      },
+    });
+  }
+
+  async findEligibleDrivers(userId: number, branchId: number) {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: { select: { name: true, isActive: true } },
+        branches: {
+          where: {
+            endedAt: null,
+            branch: { isActive: true },
+          },
+          select: { branchId: true },
+        },
       },
     });
 
-    return new Set(drivers.map((driver) => driver.userId)).size;
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    if (
+      !['BRANCH_MANAGER', 'MULTI_BRANCH_MANAGER', 'COMPANY_OWNER'].includes(
+        actor.role.name,
+      )
+    ) {
+      throw new ForbiddenException(
+        'You are not allowed to manage delivery trips',
+      );
+    }
+
+    if (
+      actor.role.name !== 'COMPANY_OWNER' &&
+      !actor.branches.some((branch) => branch.branchId === branchId)
+    ) {
+      throw new ForbiddenException('You are not allowed to access this branch');
+    }
+
+    const branch = await this.prisma.branch.findFirst({
+      where: { id: branchId, isActive: true },
+      select: { id: true },
+    });
+
+    if (!branch) {
+      throw new NotFoundException('Active branch not found');
+    }
+
+    const assignments = await this.prisma.$transaction((tx) =>
+      this.findEligibleDriverAssignments(tx, branchId),
+    );
+    const drivers = new Map(
+      assignments.map((assignment) => [assignment.userId, assignment.user]),
+    );
+
+    return Array.from(drivers.values()).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }
+
+  async countAvailableDrivers(branchId: number) {
+    const assignments = await this.prisma.$transaction((tx) =>
+      this.findEligibleDriverAssignments(tx, branchId),
+    );
+
+    return new Set(assignments.map((driver) => driver.userId)).size;
   }
   // start trip
 
@@ -972,41 +1049,15 @@ export class DeliveryService {
               throw new NotFoundException('Active branch not found');
             }
 
-            // التأكد من أهلية السائق
-            const driverAssignment = await tx.userBranch.findFirst({
-              where: {
-                userId: dto.driverId,
-                branchId: dto.branchId,
-                endedAt: null,
-                isOnDuty: true,
-                user: {
-                  isActive: true,
-                  role: { isActive: true },
-                  jobTitles: {
-                    some: {
-                      endedAt: null,
-                      jobTitle: {
-                        name: 'DELIVERY_AGENT',
-                        isActive: true,
-                      },
-                    },
-                  },
-                  drivenTrips: {
-                    none: {
-                      status: {
-                        in: [
-                          DeliveryTripStatus.PLANNED,
-                          DeliveryTripStatus.IN_PROGRESS,
-                          DeliveryTripStatus.RETURNING,
-                        ],
-                      },
-                    },
-                  },
-                },
-              },
-            });
+            // Reuse the same eligibility query as the dispatcher endpoint and capacity count.
+            const eligibleDrivers = await this.findEligibleDriverAssignments(
+              tx,
+              dto.branchId,
+            );
 
-            if (!driverAssignment) {
+            if (
+              !eligibleDrivers.some((driver) => driver.userId === dto.driverId)
+            ) {
               throw new BadRequestException(
                 'Driver is not eligible or already has an active trip',
               );
