@@ -27,6 +27,17 @@ const ROLES: { name: string; description: string }[] = [
   },
 ];
 
+const JOB_TITLES: { name: string; description: string }[] = [
+  {
+    name: 'BRANCH_MANAGER',
+    description: 'Branch manager',
+  },
+  {
+    name: 'DELIVERY_AGENT',
+    description: 'Delivery agent',
+  },
+];
+
 const ALL_PERMISSIONS = [
   'APPROVE_PURCHASES',
   'APPROVE_STOCK_REQUESTS',
@@ -149,6 +160,22 @@ async function main() {
       roleIds.set(role.name, row.id);
     }
 
+    for (const jobTitle of JOB_TITLES) {
+      await prisma.jobTitle.upsert({
+        where: { name: jobTitle.name },
+        create: {
+          name: jobTitle.name,
+          description: jobTitle.description,
+          isActive: true,
+        },
+        update: {
+          description: jobTitle.description,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+    }
+
     const permissionIds = new Map<string, number>();
 
     for (const code of ALL_PERMISSIONS) {
@@ -213,7 +240,7 @@ async function main() {
     }
 
     console.log(
-      `Seed complete: ${ROLES.length} roles, ${ALL_PERMISSIONS.length} permissions, ${linked} role-permission links, ${schedules} branch schedules added for ${branches.length} branches.`,
+      `Seed complete: ${ROLES.length} roles, ${ALL_PERMISSIONS.length} permissions, ${JOB_TITLES.length} job titles, ${linked} role-permission links, ${schedules} branch schedules added for ${branches.length} branches.`,
     );
   } finally {
     await prisma.$disconnect();

@@ -123,9 +123,7 @@ wrong:
 
 A "driver" is not a role. A delivery agent is a user who (a) has an active `UserBranch` row in the
 branch with `isOnDuty = true`, and (b) holds an active `JobTitle` named `DELIVERY_AGENT`. Every
-driver action re-checks both, plus `delivery.trip.driverId === userId`. `JobTitle` rows are **not
-seeded** and there is no endpoint to create them (`M7`), so on a fresh database no driver can exist
-and no employee can be appointed — `jobTitleId` is a required field on `POST /employees`.
+driver action re-checks both, plus `delivery.trip.driverId === userId`. The seed creates and activates the core `BRANCH_MANAGER` and `DELIVERY_AGENT` titles idempotently. There is still no endpoint to list or manage job titles (`M7`), so the dashboard cannot offer a dynamic job-title picker; `jobTitleId` remains required on `POST /employees`.
 
 ---
 
@@ -405,7 +403,7 @@ change the schema, and one (prescriptions) is a feature in its own right.
 | M4 | Trip list and trip detail (stops, driver, status, timeline) | A dispatch board and a driver's day | Only `POST /delivery/trips` and status patches exist |
 | M5 | Delivery list by status (waiting driver, failed, returned) | The queue behind `WAITING_DRIVER` and the returns desk | `Delivery` is only visible inside one order's detail |
 | M6 | Eligible drivers for a branch (on duty, no active trip) | Resolved by `GET /delivery/drivers/eligible?branchId=`; the endpoint and trip creation share one eligibility query | `DeliveryController.findEligibleDrivers`, `DeliveryService.findEligibleDrivers` |
-| M7 | Job titles: list, create, deactivate | `jobTitleId` is required by `POST /employees` and optional on `POST /branch-managers`; `JobTitle` is never seeded; `DELIVERY_AGENT` must exist for any driver | `JobTitle` model + staff DTOs; no controller, no seed |
+| M7 | Job titles: list, create, deactivate | Core `BRANCH_MANAGER` and `DELIVERY_AGENT` titles are seeded and activated; a dynamic job-title management screen still needs list/create/deactivate routes | `JobTitle` model + staff DTOs; no controller for job-title management |
 | M8 | Branch opening hours and closures (read + write `BranchSchedule`) | Checkout refuses orders outside these hours; the owner cannot see or change them | Seeded 09:00–23:00 for every day; enforced in `checkout.service.ts`; no route |
 | M12 | Roles and their permissions (read) | A "roles and permissions" screen, and a permission-aware UI that is not hard-coded | `Role`, `Permission`, `RolePermission` are seeded and enforced, never exposed |
 | M18 | Staff role-change history (`UserRoleHistory`) | Who changed whose role, when | Written in both staff services; no route |
