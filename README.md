@@ -167,6 +167,7 @@ Routes have no global prefix. Authentication is a bearer JWT unless the route is
 | DELETE | `/cart/items/:id` |
 | PATCH | `/cart/items/:id` |
 | POST | `/checkout` |
+| GET | `/delivery/drivers/eligible` |
 | GET | `/delivery/addresses` |
 | POST | `/delivery/addresses` |
 | DELETE | `/delivery/addresses/:id` |
