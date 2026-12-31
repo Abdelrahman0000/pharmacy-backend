@@ -8,6 +8,7 @@ export const BRANCH_MANAGER_JOB_TITLE = 'BRANCH_MANAGER';
 
 export const BRANCH_MANAGER_MANAGEMENT_ROLES: readonly string[] = [
   ROLE_NAMES.COMPANY_OWNER,
+  ROLE_NAMES.MULTI_BRANCH_MANAGER,
 ];
 
 export const EMPLOYEE_MANAGEMENT_ROLES: readonly string[] = [
