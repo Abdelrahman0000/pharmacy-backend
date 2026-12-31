@@ -2366,7 +2366,7 @@ export class DeliveryService {
                 id: true,
                 isActive: true,
                 role: {
-                  select: { isActive: true },
+                  select: { isActive: true, name: true },
                 },
               },
             });
@@ -2413,25 +2413,27 @@ export class DeliveryService {
               throw new ConflictException('Trip is not returning to branch');
             }
 
-            const assignment = await tx.userBranch.findFirst({
-              where: {
-                userId,
-                branchId: delivery.trip.branchId,
-                endedAt: null,
-                isOnDuty: true,
-                user: {
-                  isActive: true,
-                  role: {
+            if (receiver.role.name !== 'COMPANY_OWNER') {
+              const assignment = await tx.userBranch.findFirst({
+                where: {
+                  userId,
+                  branchId: delivery.trip.branchId,
+                  endedAt: null,
+                  isOnDuty: true,
+                  user: {
                     isActive: true,
+                    role: {
+                      isActive: true,
+                    },
                   },
                 },
-              },
-            });
+              });
 
-            if (!assignment) {
-              throw new ForbiddenException(
-                'You are not on duty at this branch',
-              );
+              if (!assignment) {
+                throw new ForbiddenException(
+                  'You are not on duty at this branch',
+                );
+              }
             }
 
             if (delivery.status !== DeliveryStatus.FAILED) {
@@ -2521,7 +2523,7 @@ export class DeliveryService {
               select: {
                 id: true,
                 isActive: true,
-                role: { select: { isActive: true } },
+                role: { select: { isActive: true, name: true } },
               },
             });
 
@@ -2571,23 +2573,25 @@ export class DeliveryService {
               );
             }
 
-            const assignment = await tx.userBranch.findFirst({
-              where: {
-                userId,
-                branchId: delivery.trip.branchId,
-                endedAt: null,
-                isOnDuty: true,
-                user: {
-                  isActive: true,
-                  role: { isActive: true },
+            if (employee.role.name !== 'COMPANY_OWNER') {
+              const assignment = await tx.userBranch.findFirst({
+                where: {
+                  userId,
+                  branchId: delivery.trip.branchId,
+                  endedAt: null,
+                  isOnDuty: true,
+                  user: {
+                    isActive: true,
+                    role: { isActive: true },
+                  },
                 },
-              },
-            });
+              });
 
-            if (!assignment) {
-              throw new ForbiddenException(
-                'You are not on duty at this branch',
-              );
+              if (!assignment) {
+                throw new ForbiddenException(
+                  'You are not on duty at this branch',
+                );
+              }
             }
 
             const allocations = delivery.order.items.flatMap(
