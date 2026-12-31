@@ -439,7 +439,7 @@ export class InventoryService {
   async stockInWithTransaction(
     tx: Prisma.TransactionClient,
     data: StockInDto,
-    createdById: number,
+    createdById?: number,
   ) {
     const { branchId, batchId, quantity } = data;
 
@@ -468,7 +468,7 @@ export class InventoryService {
         quantityBefore: incremented.quantity - quantity,
         quantityAfter: incremented.quantity,
         quantity,
-        createdById,
+        ...(createdById !== undefined ? { createdById } : {}),
       },
     });
 
@@ -481,7 +481,7 @@ export class InventoryService {
   async stockOutWithTransaction(
     tx: Prisma.TransactionClient,
     data: StockOutDto,
-    createdById: number,
+    createdById?: number,
   ) {
     const { branchId, batchId, quantity } = data;
 
@@ -501,7 +501,7 @@ export class InventoryService {
         quantity,
         quantityBefore: deduction.quantityBefore,
         quantityAfter: deduction.quantityAfter,
-        createdById,
+        ...(createdById !== undefined ? { createdById } : {}),
       },
     });
 
