@@ -10,6 +10,7 @@
     "build": "nest build",
     "deploy": "nest deploy",
     "db:seed": "tsx prisma/seed.ts",
+    "db:seed:demo-staff": "tsx prisma/seed-demo-staff.ts",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
