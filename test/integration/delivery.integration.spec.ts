@@ -67,6 +67,8 @@ type Fixture = {
   managerId: number;
   driverId: number;
   receiverId: number;
+  ownerId: number;
+  unassignedEmployeeId: number;
 };
 
 let fixture: Fixture;
@@ -75,6 +77,7 @@ async function buildFixture() {
   const managerRole = await createRole(prisma, 'BRANCH_MANAGER');
   const driverRole = await createRole(prisma, 'DRIVER');
   const employeeRole = await createRole(prisma, 'EMPLOYEE');
+  const ownerRole = await createRole(prisma, 'COMPANY_OWNER');
   const customerRole = await createRole(prisma, 'CUSTOMER');
 
   const branch = await createBranch(prisma);
@@ -101,6 +104,8 @@ async function buildFixture() {
   const manager = await createUser(prisma, managerRole.id);
   const driver = await createUser(prisma, driverRole.id);
   const receiver = await createUser(prisma, employeeRole.id);
+  const owner = await createUser(prisma, ownerRole.id);
+  const unassignedEmployee = await createUser(prisma, employeeRole.id);
   await assignBranch(prisma, manager.id, branch.id);
   await assignBranch(prisma, driver.id, branch.id);
   await assignBranch(prisma, receiver.id, branch.id);
@@ -116,6 +121,8 @@ async function buildFixture() {
     managerId: manager.id,
     driverId: driver.id,
     receiverId: receiver.id,
+    ownerId: owner.id,
+    unassignedEmployeeId: unassignedEmployee.id,
   };
 }
 
@@ -625,6 +632,61 @@ describe('Failed delivery and returns', () => {
 
     await expect(
       delivery.receiveReturn(fixture.driverId, order.id),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('allows the company owner to receive a return without a branch assignment', async () => {
+    const { order } = await runningTrip(2);
+    await delivery.failDelivery(fixture.driverId, order.id, {
+      failureReason: 'CUSTOMER_UNREACHABLE',
+      failureNotes: 'No answer',
+    });
+    const trip = await prisma.deliveryTrip.findFirstOrThrow();
+    await delivery.returnTripToBranch(fixture.driverId, trip.id);
+
+    await delivery.receiveReturn(fixture.ownerId, order.id);
+
+    const stored = await prisma.delivery.findUniqueOrThrow({ where: { orderId: order.id } });
+    expect(stored.status).toBe('RETURNED');
+    expect(stored.returnReceivedById).toBe(fixture.ownerId);
+  });
+
+  it('allows the company owner to inspect a return without a branch assignment', async () => {
+    const { order } = await runningTrip(2);
+    await delivery.failDelivery(fixture.driverId, order.id, {
+      failureReason: 'CUSTOMER_UNREACHABLE',
+      failureNotes: 'No answer',
+    });
+    const trip = await prisma.deliveryTrip.findFirstOrThrow();
+    await delivery.returnTripToBranch(fixture.driverId, trip.id);
+    await delivery.receiveReturn(fixture.ownerId, order.id);
+    const allocation = await prisma.orderItemAllocation.findFirstOrThrow({
+      where: { orderItem: { orderId: order.id } },
+    });
+
+    await delivery.inspectReturn(fixture.ownerId, order.id, {
+      items: [{ allocationId: allocation.id, damagedQuantity: 0 }],
+    });
+
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(stored.status).toBe('CANCELLED');
+    const inspected = await prisma.orderItemAllocation.findUniqueOrThrow({
+      where: { id: allocation.id },
+    });
+    expect(inspected.inspectedById).toBe(fixture.ownerId);
+  });
+
+  it('keeps branch assignment requirements for non-owner return receivers', async () => {
+    const { order } = await runningTrip(2);
+    await delivery.failDelivery(fixture.driverId, order.id, {
+      failureReason: 'CUSTOMER_UNREACHABLE',
+      failureNotes: 'No answer',
+    });
+    const trip = await prisma.deliveryTrip.findFirstOrThrow();
+    await delivery.returnTripToBranch(fixture.driverId, trip.id);
+
+    await expect(
+      delivery.receiveReturn(fixture.unassignedEmployeeId, order.id),
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
