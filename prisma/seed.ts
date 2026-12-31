@@ -27,6 +27,17 @@ const ROLES: { name: string; description: string }[] = [
   },
 ];
 
+const JOB_TITLES: { name: string; description: string }[] = [
+  {
+    name: 'BRANCH_MANAGER',
+    description: 'Branch manager',
+  },
+  {
+    name: 'DELIVERY_AGENT',
+    description: 'Delivery agent',
+  },
+];
+
 const ALL_PERMISSIONS = [
   'APPROVE_PURCHASES',
   'APPROVE_STOCK_REQUESTS',
@@ -39,21 +50,23 @@ const ALL_PERMISSIONS = [
   'CREATE_STOCK_OUT_REQUEST',
   'MANAGE_BATCHES',
   'MANAGE_BRANCHES',
-  'MANAGE_CHATS',
   'MANAGE_BRANCH_MANAGERS',
   'MANAGE_BRANCH_PRODUCTS',
   'MANAGE_DELIVERY',
   'MANAGE_EMPLOYEES',
+  'MANAGE_CHATS',
   'MANAGE_ORDERS',
   'MANAGE_PRODUCTS',
   'MANAGE_SUPPLIERS',
   'PROCESS_DELIVERY_RETURNS',
   'REJECT_STOCK_REQUESTS',
+  'REPLY_CHATS',
   'TRANSFER_STOCK',
   'UPDATE_PURCHASES',
   'VIEW_ALL_PRODUCTS',
   'REPLY_CHATS',
   'VIEW_BATCHES',
+  'VIEW_CHATS',
   'VIEW_CHATS',
   'VIEW_INVENTORY_MOVEMENTS',
   'VIEW_ORDERS',
@@ -72,9 +85,7 @@ const EMPLOYEE_PERMISSIONS = [
   'CREATE_STOCK_IN_REQUEST',
   'CREATE_STOCK_OUT_REQUEST',
   'VIEW_ALL_PRODUCTS',
-  'REPLY_CHATS',
   'VIEW_BATCHES',
-  'VIEW_CHATS',
   'VIEW_INVENTORY_MOVEMENTS',
   'VIEW_ORDERS',
   'VIEW_PURCHASES',
@@ -90,7 +101,6 @@ const BRANCH_MANAGER_PERMISSIONS = [
   'APPROVE_STOCK_REQUESTS',
   'CANCEL_SALES',
   'CREATE_SALES_RETURNS',
-  'MANAGE_BRANCH_PRODUCTS',
   'MANAGE_DELIVERY',
   'MANAGE_ORDERS',
   'REJECT_STOCK_REQUESTS',
@@ -102,6 +112,9 @@ const BRANCH_MANAGER_PERMISSIONS = [
 
 const MULTI_BRANCH_MANAGER_PERMISSIONS = [
   ...BRANCH_MANAGER_PERMISSIONS,
+  'MANAGE_BRANCH_MANAGERS',
+  'MANAGE_BRANCH_PRODUCTS',
+  'MANAGE_EMPLOYEES',
   'MANAGE_BATCHES',
   'MANAGE_SUPPLIERS',
   'TRANSFER_STOCK',
@@ -155,6 +168,22 @@ async function main() {
       roleIds.set(role.name, row.id);
     }
 
+    for (const jobTitle of JOB_TITLES) {
+      await prisma.jobTitle.upsert({
+        where: { name: jobTitle.name },
+        create: {
+          name: jobTitle.name,
+          description: jobTitle.description,
+          isActive: true,
+        },
+        update: {
+          description: jobTitle.description,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+    }
+
     const permissionIds = new Map<string, number>();
 
     for (const code of ALL_PERMISSIONS) {
@@ -190,6 +219,15 @@ async function main() {
         });
         linked += 1;
       }
+
+      await prisma.rolePermission.deleteMany({
+        where: {
+          roleId,
+          ...(codes.length > 0
+            ? { permissionId: { notIn: codes.map((code) => permissionIds.get(code)!) } }
+            : {}),
+        },
+      });
     }
 
     const branches = await prisma.branch.findMany({ select: { id: true } });
@@ -219,7 +257,7 @@ async function main() {
     }
 
     console.log(
-      `Seed complete: ${ROLES.length} roles, ${ALL_PERMISSIONS.length} permissions, ${linked} role-permission links, ${schedules} branch schedules added for ${branches.length} branches.`,
+      `Seed complete: ${ROLES.length} roles, ${ALL_PERMISSIONS.length} permissions, ${JOB_TITLES.length} job titles, ${linked} role-permission links, ${schedules} branch schedules added for ${branches.length} branches.`,
     );
   } finally {
     await prisma.$disconnect();
