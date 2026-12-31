@@ -705,6 +705,7 @@ export class SalesService {
               await tx.stockMovement.create({
                 data: {
                   inventoryId: inventory.id,
+                  createdById: userId,
                   type: 'STOCK_RETURN',
                   quantity: item.quantity,
                   quantityBefore: inventory.quantity,
@@ -1106,6 +1107,7 @@ export class SalesService {
               await tx.stockMovement.create({
                 data: {
                   inventoryId: inventory.id,
+                  createdById: userId,
                   type: 'SALE_CANCEL',
                   quantity: remainingQuantity,
                   quantityBefore: inventory.quantity,
