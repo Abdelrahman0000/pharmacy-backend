@@ -6,16 +6,11 @@ import {
   ParseIntPipe,
   Patch,
   Post,
-  UploadedFile,
-  UseInterceptors,
-  StreamableFile,
-  Res,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { FileInterceptor } from '@nestjs/platform-express';
+import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { ChatService } from './chat.service.js';
 import { AssignConversationDto } from './dto/assign-conversation.dto.js';
@@ -153,27 +148,4 @@ export class ChatStaffController {
     return this.chatService.reopenConversation(req.user.userId, conversationId);
   }
 
-  @Post('conversations/:conversationId/attachments')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
-  uploadAttachment(
-    @Req() req: AuthenticatedRequest,
-    @Param('conversationId', ParseIntPipe) conversationId: number,
-    @UploadedFile() file: { buffer: Buffer; originalname: string; size: number },
-  ) {
-    return this.chatService.uploadAttachment(req.user.userId, conversationId, file, true);
-  }
-
-  @Get('attachments/:attachmentId')
-  async getAttachment(
-    @Req() req: AuthenticatedRequest,
-    @Param('attachmentId', ParseIntPipe) attachmentId: number,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    const attachment = await this.chatService.getAttachment(req.user.userId, attachmentId, true);
-    response.setHeader('Content-Type', attachment.mimeType);
-    response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(attachment.originalName)}`);
-    response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Cache-Control', 'private, no-store');
-    return new StreamableFile(attachment.buffer);
-  }
 }
