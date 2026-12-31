@@ -9,7 +9,8 @@ import type { EmailService } from '../../src/email/email.service.js';
 import type { PasswordService } from '../../src/password/Password.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { createClient, truncateAll } from './support/database.js';
-import { createRole, createUser, daysFromNow, uniqueSuffix } from './support/factories.js';
+import { assignBranch, createBranch, createRole, createUser, daysFromNow, uniqueSuffix } from './support/factories.js';
+import { grantPermissions } from './support/database.js';
 
 const prisma = createClient();
 
@@ -278,5 +279,65 @@ describe('AuthService.resetPassword', () => {
 
     const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(after.password).toBe(before);
+  });
+});
+
+describe('AuthService.getSession', () => {
+  it('returns the active employee profile, role permissions, branch assignments and primary job title', async () => {
+    const role = await createRole(prisma, 'BRANCH_MANAGER');
+    await grantPermissions(prisma, role.id, ['VIEW_ORDERS', 'MANAGE_ORDERS']);
+    const user = await createUser(prisma, role.id);
+    const branch = await createBranch(prisma);
+    await assignBranch(prisma, user.id, branch.id, { isOnDuty: true });
+    const jobTitle = await prisma.jobTitle.create({
+      data: { name: 'PHARMACIST', isActive: true },
+    });
+    await prisma.userJobTitle.create({
+      data: {
+        userId: user.id,
+        jobTitleId: jobTitle.id,
+        isPrimary: true,
+      },
+    });
+
+    const session = await service.getSession(user.id);
+
+    expect(session).toEqual({
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+      },
+      role: { name: 'BRANCH_MANAGER' },
+      permissions: ['VIEW_ORDERS', 'MANAGE_ORDERS'],
+      branchScope: 'ASSIGNED',
+      branches: [{ id: branch.id, name: branch.name, isOnDuty: true }],
+      jobTitle: { id: jobTitle.id, name: 'PHARMACIST' },
+    });
+  });
+
+  it('returns all-branch scope and an empty branch list for the company owner', async () => {
+    const ownerRole = await createRole(prisma, 'COMPANY_OWNER');
+    await grantPermissions(prisma, ownerRole.id, ['VIEW_ORDERS']);
+    const owner = await createUser(prisma, ownerRole.id);
+    const branch = await createBranch(prisma);
+    await assignBranch(prisma, owner.id, branch.id);
+
+    const session = await service.getSession(owner.id);
+
+    expect(session.branchScope).toBe('ALL');
+    expect(session.branches).toEqual([]);
+  });
+
+  it('returns an empty permissions list for a customer', async () => {
+    const customer = await createUser(prisma, customerRoleId);
+
+    const session = await service.getSession(customer.id);
+
+    expect(session.role).toEqual({ name: 'CUSTOMER' });
+    expect(session.permissions).toEqual([]);
+    expect(session.branchScope).toBe('ASSIGNED');
+    expect(session.branches).toEqual([]);
   });
 });
