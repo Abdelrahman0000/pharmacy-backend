@@ -60,6 +60,7 @@ const expectedPermissions: [ControllerClass, string[]][] = [
       'CREATE_STOCK_OUT_REQUEST',
       'REJECT_STOCK_REQUESTS',
       'TRANSFER_STOCK',
+      'VIEW_BATCHES',
       'VIEW_INVENTORY_MOVEMENTS',
       'VIEW_STOCK_REQUESTS',
     ],

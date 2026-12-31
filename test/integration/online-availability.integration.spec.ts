@@ -26,7 +26,32 @@ import {
 const prisma = createClient();
 const client = prisma as unknown as PrismaService;
 const cart = new CartService(client);
-const checkout = new CheckoutService(client, new NotificationsService(client), new Clock());
+const fixedClock = {
+  now: () => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Cairo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return new Date(
+      Date.UTC(
+        Number(values.year),
+        Number(values.month) - 1,
+        Number(values.day),
+        8,
+        0,
+        0,
+      ),
+    );
+  },
+} as Clock;
+const checkout = new CheckoutService(
+  client,
+  new NotificationsService(client),
+  fixedClock,
+);
 
 afterAll(async () => {
   await prisma.$disconnect();

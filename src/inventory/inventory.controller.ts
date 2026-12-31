@@ -18,6 +18,7 @@ import { CreateStockOutRequestDto } from './dto/create-stock-out-request.dto.js'
 import { RejectStockRequestDto } from './dto/reject-stock-request.dto.js';
 import { FilterStockRequestsDto } from './dto/filter-stock-requests.dto.js';
 import { FilterStockMovementsDto } from './dto/filter-stock-movements.dto.js';
+import { FilterStockLevelsDto } from './dto/filter-stock-levels.dto.js';
 import { StockTransferDto } from './dto/stock-transfer.dto.js';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
@@ -59,6 +60,15 @@ export class InventoryController {
       req.user.userId,
       dto,
     );
+  }
+
+  @Get('stock-levels')
+  @Permissions('VIEW_BATCHES')
+  findStockLevels(
+    @Req() req: AuthenticatedRequest,
+    @Query() filters: FilterStockLevelsDto,
+  ) {
+    return this.stockRequestsService.findStockLevels(req.user.userId, filters);
   }
 
   @Get('requests')
