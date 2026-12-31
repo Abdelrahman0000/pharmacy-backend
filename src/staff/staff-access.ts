@@ -12,6 +12,7 @@ export const BRANCH_MANAGER_MANAGEMENT_ROLES: readonly string[] = [
 ];
 
 export const EMPLOYEE_MANAGEMENT_ROLES: readonly string[] = [
+  ROLE_NAMES.MULTI_BRANCH_MANAGER,
   ROLE_NAMES.BRANCH_MANAGER,
   ROLE_NAMES.COMPANY_OWNER,
 ];
