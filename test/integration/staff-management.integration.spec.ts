@@ -57,6 +57,10 @@ beforeEach(async () => {
     'MANAGE_EMPLOYEES',
   ]);
   await grantPermissions(prisma, roles.BRANCH_MANAGER.id, ['MANAGE_EMPLOYEES']);
+  await grantPermissions(prisma, roles.MULTI_BRANCH_MANAGER.id, [
+    'MANAGE_BRANCH_MANAGERS',
+    'MANAGE_EMPLOYEES',
+  ]);
 
   branchManagerTitleId = (await createJobTitle(prisma, 'BRANCH_MANAGER')).id;
   cashierTitleId = (await createJobTitle(prisma, 'CASHIER')).id;
@@ -546,7 +550,7 @@ describe('branch manager appointment', () => {
 });
 
 describe('branch manager management authorization', () => {
-  it.each(['BRANCH_MANAGER', 'MULTI_BRANCH_MANAGER', 'EMPLOYEE', 'CUSTOMER'])(
+  it.each(['BRANCH_MANAGER', 'EMPLOYEE', 'CUSTOMER'])(
     'rejects a %s acting on branch managers',
     async (roleName) => {
       const branch = await createBranch(prisma);
@@ -565,6 +569,33 @@ describe('branch manager management authorization', () => {
       );
     },
   );
+
+  it('allows multi-branch managers to manage branch managers only in assigned branches', async () => {
+    const assignedBranch = await createBranch(prisma);
+    const otherBranch = await createBranch(prisma);
+    const actor = await makeUser('MULTI_BRANCH_MANAGER', {
+      branchId: assignedBranch.id,
+    });
+    const candidate = await makeUser('CUSTOMER');
+    const outsideCandidate = await makeUser('CUSTOMER');
+
+    const appointed = await branchManagers.appoint(actor.id, {
+      email: candidate.email,
+      branchId: assignedBranch.id,
+    });
+
+    expect(appointed.role).toBe('BRANCH_MANAGER');
+    await expect(
+      branchManagers.appoint(actor.id, {
+        email: outsideCandidate.email,
+        branchId: otherBranch.id,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    const visible = await branchManagers.findAll(actor.id, {});
+    expect(visible.map((manager) => manager.id)).toContain(candidate.id);
+    expect(visible.map((manager) => manager.id)).not.toContain(outsideCandidate.id);
+  });
 
   it('rejects an inactive actor and an inactive role', async () => {
     const branch = await createBranch(prisma);
@@ -805,11 +836,11 @@ describe('employee management', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('rejects employee management by employees, customers and multi-branch managers', async () => {
+  it('rejects employee management by employees and customers', async () => {
     const branch = await createBranch(prisma);
     const candidate = await makeUser('CUSTOMER');
 
-    for (const roleName of ['EMPLOYEE', 'CUSTOMER', 'MULTI_BRANCH_MANAGER']) {
+    for (const roleName of ['EMPLOYEE', 'CUSTOMER']) {
       const actor = await makeUser(roleName, { branchId: branch.id });
 
       await expect(
@@ -822,23 +853,44 @@ describe('employee management', () => {
     }
   });
 
-  it('rejects management roles even when the permission is granted', async () => {
+  it('rejects employees even when the management permission is granted', async () => {
     const branch = await createBranch(prisma);
-    await grantPermissions(prisma, roles.MULTI_BRANCH_MANAGER.id, [
-      'MANAGE_EMPLOYEES',
-    ]);
     await grantPermissions(prisma, roles.EMPLOYEE.id, ['MANAGE_EMPLOYEES']);
 
-    const multiBranch = await makeUser('MULTI_BRANCH_MANAGER', {
-      branchId: branch.id,
-    });
     const employee = await makeUser('EMPLOYEE', { branchId: branch.id });
 
-    for (const actor of [multiBranch, employee]) {
-      await expect(employees.findAll(actor.id, {})).rejects.toBeInstanceOf(
-        ForbiddenException,
-      );
-    }
+    await expect(employees.findAll(employee.id, {})).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('allows multi-branch managers to manage employees only in assigned branches', async () => {
+    const assignedBranch = await createBranch(prisma);
+    const otherBranch = await createBranch(prisma);
+    const actor = await makeUser('MULTI_BRANCH_MANAGER', {
+      branchId: assignedBranch.id,
+    });
+    const candidate = await makeUser('CUSTOMER');
+    const outsideCandidate = await makeUser('CUSTOMER');
+
+    const created = await employees.create(actor.id, {
+      email: candidate.email,
+      branchId: assignedBranch.id,
+      jobTitleId: cashierTitleId,
+    });
+
+    expect(created.id).toBe(candidate.id);
+    await expect(
+      employees.create(actor.id, {
+        email: outsideCandidate.email,
+        branchId: otherBranch.id,
+        jobTitleId: cashierTitleId,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    const visible = await employees.findAll(actor.id, {});
+    expect(visible.map((employee) => employee.id)).toContain(candidate.id);
+    expect(visible.map((employee) => employee.id)).not.toContain(outsideCandidate.id);
   });
 
   it('rejects a branch manager managing their own account', async () => {

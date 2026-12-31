@@ -96,7 +96,6 @@ const BRANCH_MANAGER_PERMISSIONS = [
   'APPROVE_STOCK_REQUESTS',
   'CANCEL_SALES',
   'CREATE_SALES_RETURNS',
-  'MANAGE_BRANCH_PRODUCTS',
   'MANAGE_DELIVERY',
   'MANAGE_ORDERS',
   'REJECT_STOCK_REQUESTS',
@@ -107,6 +106,9 @@ const BRANCH_MANAGER_PERMISSIONS = [
 
 const MULTI_BRANCH_MANAGER_PERMISSIONS = [
   ...BRANCH_MANAGER_PERMISSIONS,
+  'MANAGE_BRANCH_MANAGERS',
+  'MANAGE_BRANCH_PRODUCTS',
+  'MANAGE_EMPLOYEES',
   'MANAGE_BATCHES',
   'MANAGE_SUPPLIERS',
   'TRANSFER_STOCK',
@@ -211,6 +213,15 @@ async function main() {
         });
         linked += 1;
       }
+
+      await prisma.rolePermission.deleteMany({
+        where: {
+          roleId,
+          ...(codes.length > 0
+            ? { permissionId: { notIn: codes.map((code) => permissionIds.get(code)!) } }
+            : {}),
+        },
+      });
     }
 
     const branches = await prisma.branch.findMany({ select: { id: true } });

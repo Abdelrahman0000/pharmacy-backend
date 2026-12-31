@@ -83,9 +83,20 @@ export class BranchManagersService {
   private assertBranchManagerManagementRole(actor: StaffActor): void {
     if (!BRANCH_MANAGER_MANAGEMENT_ROLES.includes(actor.role)) {
       throw new ForbiddenException(
-        'Only a company owner can manage branch managers',
+        'You are not allowed to manage branch managers',
       );
     }
+  }
+
+  private assertBranchScope(actor: StaffActor, branchId: number): void {
+    if (actor.role !== ROLE_NAMES.COMPANY_OWNER && !actor.branchIds.includes(branchId)) {
+      throw new ForbiddenException('You can only manage branch managers in your assigned branches');
+    }
+  }
+
+  private scopeFilter(actor: StaffActor): Prisma.UserWhereInput {
+    if (actor.role === ROLE_NAMES.COMPANY_OWNER) return {};
+    return { branches: { some: { branchId: { in: actor.branchIds }, endedAt: null } } };
   }
 
   private async assertCanManage(userId: number) {
@@ -148,6 +159,7 @@ export class BranchManagersService {
 
       this.assertBranchManagerManagementRole(lockedActor);
 
+      this.assertBranchScope(lockedActor, dto.branchId);
       const branch = requireActiveBranch(branches, dto.branchId);
       const jobTitle = await this.resolveManagerJobTitle(tx, dto.jobTitleId);
       const managerRole = await resolveRole(tx, ROLE_NAMES.BRANCH_MANAGER);
@@ -235,11 +247,13 @@ export class BranchManagersService {
   }
 
   async findAll(userId: number, query: FindBranchManagersDto) {
-    await this.assertCanManage(userId);
+    const actor = await this.assertCanManage(userId);
+    if (query.branchId !== undefined) this.assertBranchScope(actor, query.branchId);
 
     const where: Prisma.UserWhereInput = {
       role: { name: ROLE_NAMES.BRANCH_MANAGER },
       ...(query.includeInactive ? {} : { isActive: true }),
+      ...this.scopeFilter(actor),
     };
 
     if (query.branchId !== undefined) {
@@ -258,10 +272,10 @@ export class BranchManagersService {
   }
 
   async findOne(userId: number, id: number) {
-    await this.assertCanManage(userId);
+    const actor = await this.assertCanManage(userId);
 
     const manager = await this.prisma.user.findFirst({
-      where: { id, role: { name: ROLE_NAMES.BRANCH_MANAGER } },
+      where: { id, role: { name: ROLE_NAMES.BRANCH_MANAGER }, ...this.scopeFilter(actor) },
       select: STAFF_SELECT,
     });
 
@@ -320,6 +334,8 @@ export class BranchManagersService {
       }
 
       const activeBranch = target.branches[0] ?? null;
+      if (activeBranch) this.assertBranchScope(lockedActor, activeBranch.branchId);
+      if (dto.branchId !== undefined) this.assertBranchScope(lockedActor, dto.branchId);
       let appointment:
         | { branchId: number; branchName: string; assignmentId: number }
         | null = null;
@@ -450,6 +466,7 @@ export class BranchManagersService {
       }
 
       const activeBranch = target.branches[0] ?? null;
+      if (activeBranch) this.assertBranchScope(lockedActor, activeBranch.branchId);
       const now = new Date();
 
       await tx.user.update({ where: { id }, data: { isActive: false } });
