@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 
 import { PrismaModule } from '../prisma/prisma.module.js';
@@ -25,7 +26,7 @@ import { ChatAuthModule } from './chat-auth.module.js';
     }),
   ],
   controllers: [ChatController, ChatStaffController],
-  providers: [ChatService, ChatAccessService, ChatStorageService, ChatGateway, ChatRealtimeService],
+  providers: [ChatService, ChatAccessService, ChatGateway, ChatRealtimeService],
   exports: [ChatService, ChatAccessService],
 })
 export class ChatModule {}
