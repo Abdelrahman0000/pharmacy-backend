@@ -83,7 +83,7 @@ export class BranchManagersService {
   private assertBranchManagerManagementRole(actor: StaffActor): void {
     if (!BRANCH_MANAGER_MANAGEMENT_ROLES.includes(actor.role)) {
       throw new ForbiddenException(
-        'Only a company owner can manage branch managers',
+        'You are not allowed to manage branch managers',
       );
     }
   }
