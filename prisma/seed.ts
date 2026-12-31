@@ -212,6 +212,15 @@ async function main() {
         });
         linked += 1;
       }
+
+      await prisma.rolePermission.deleteMany({
+        where: {
+          roleId,
+          ...(codes.length > 0
+            ? { permissionId: { notIn: codes.map((code) => permissionIds.get(code)!) } }
+            : {}),
+        },
+      });
     }
 
     const branches = await prisma.branch.findMany({ select: { id: true } });
