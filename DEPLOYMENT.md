@@ -16,13 +16,6 @@ The API runs as a serverless deployment, so every instance is short-lived and no
 | `PORT` | no | Defaults to `3000` |
 | `NODE_ENV` | no | `production` in production |
 | `CHAT_AUTO_CLOSE_DAYS` | no | Defaults to `7`; days after order delivery before lazy conversation closure |
-| `CHAT_STORAGE_DRIVER` | no | `local` for development; defaults to `s3` in production |
-| `CHAT_STORAGE_PATH` | no | Private local attachment directory; keep outside the public web root |
-| `CHAT_S3_ENDPOINT` | required for S3 | S3-compatible endpoint, such as the Cloudflare R2 account endpoint |
-| `CHAT_S3_BUCKET` | required for S3 | Private bucket for chat attachments |
-| `CHAT_S3_REGION` | required for S3 | S3 region; use `auto` for Cloudflare R2 |
-| `CHAT_S3_ACCESS_KEY_ID` | required for S3 | S3-compatible access key |
-| `CHAT_S3_SECRET_ACCESS_KEY` | required for S3 | S3-compatible secret key |
 
 The application validates these at startup and refuses to boot when one is missing, so a misconfigured deploy fails immediately instead of running with a silently open CORS policy.
 
