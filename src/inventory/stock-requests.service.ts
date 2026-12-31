@@ -501,11 +501,15 @@ export class StockRequestsService {
               }
 
               inventoryResult =
-                await this.inventoryService.stockInWithTransaction(tx, {
-                  branchId: request.branchId,
-                  batchId,
-                  quantity: request.quantity,
-                });
+                await this.inventoryService.stockInWithTransaction(
+                  tx,
+                  {
+                    branchId: request.branchId,
+                    batchId,
+                    quantity: request.quantity,
+                  },
+                  actor.id,
+                );
             } else {
               if (request.batchId === null) {
                 throw new BadRequestException(
@@ -514,11 +518,15 @@ export class StockRequestsService {
               }
 
               inventoryResult =
-                await this.inventoryService.stockOutWithTransaction(tx, {
-                  branchId: request.branchId,
-                  batchId: request.batchId,
-                  quantity: request.quantity,
-                });
+                await this.inventoryService.stockOutWithTransaction(
+                  tx,
+                  {
+                    branchId: request.branchId,
+                    batchId: request.batchId,
+                    quantity: request.quantity,
+                  },
+                  actor.id,
+                );
             }
 
             const updatedRequest = await tx.stockRequest.findUniqueOrThrow({
@@ -690,6 +698,7 @@ export class StockRequestsService {
       destinationBranchId,
       batchId,
       quantity,
+      actor.id,
     );
   }
 

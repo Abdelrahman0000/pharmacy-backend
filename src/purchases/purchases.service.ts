@@ -820,11 +820,15 @@ export class PurchasesService {
                 data: { batchId },
               });
 
-              await this.inventoryService.stockInWithTransaction(tx, {
-                branchId: purchase.branch.id,
-                batchId,
-                quantity: item.quantity,
-              });
+              await this.inventoryService.stockInWithTransaction(
+                tx,
+                {
+                  branchId: purchase.branch.id,
+                  batchId,
+                  quantity: item.quantity,
+                },
+                actor.id,
+              );
 
               updatedItems.push(updatedItem);
             }

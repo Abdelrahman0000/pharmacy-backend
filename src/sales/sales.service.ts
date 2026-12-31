@@ -405,11 +405,15 @@ export class SalesService {
             });
 
             for (const item of allocatedItems) {
-              await this.inventoryService.stockOutWithTransaction(tx, {
-                branchId: data.branchId,
-                batchId: item.batchId,
-                quantity: item.quantity,
-              });
+              await this.inventoryService.stockOutWithTransaction(
+                tx,
+                {
+                  branchId: data.branchId,
+                  batchId: item.batchId,
+                  quantity: item.quantity,
+                },
+                userId,
+              );
             }
 
             await tx.salesItem.createMany({
@@ -701,6 +705,7 @@ export class SalesService {
               await tx.stockMovement.create({
                 data: {
                   inventoryId: inventory.id,
+                  createdById: userId,
                   type: 'STOCK_RETURN',
                   quantity: item.quantity,
                   quantityBefore: inventory.quantity,
@@ -1102,6 +1107,7 @@ export class SalesService {
               await tx.stockMovement.create({
                 data: {
                   inventoryId: inventory.id,
+                  createdById: userId,
                   type: 'SALE_CANCEL',
                   quantity: remainingQuantity,
                   quantityBefore: inventory.quantity,
