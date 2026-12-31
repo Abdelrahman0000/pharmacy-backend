@@ -267,6 +267,7 @@ be served through the API.
 
 | Method | Path | Permission | Notes |
 | --- | --- | --- | --- |
+| GET | `/delivery/drivers/eligible?branchId=` | `MANAGE_DELIVERY` | Active, on-duty `DELIVERY_AGENT` users without a `PLANNED`, `IN_PROGRESS` or `RETURNING` trip; sorted by name; branch-scoped |
 | POST | `/delivery/trips` | `MANAGE_DELIVERY` | Assigns up to 10 `READY_FOR_DELIVERY` orders to one eligible driver; creates the trip as `PLANNED` |
 | PATCH | `/delivery/trips/:id/start` | JWT + assigned driver | `PLANNED → IN_PROGRESS`, orders → `OUT_FOR_DELIVERY`, sends OTP emails |
 | PATCH | `/delivery/trips/:id/return` | JWT + assigned driver | `IN_PROGRESS → RETURNING` |
@@ -403,7 +404,7 @@ change the schema, and one (prescriptions) is a feature in its own right.
 | M3 | Expiry report (batches expiring within N days, with quantities) | Expiry is the reason batches exist; the current batch list has no date filter and no quantity | `GET /batches` filters: none |
 | M4 | Trip list and trip detail (stops, driver, status, timeline) | A dispatch board and a driver's day | Only `POST /delivery/trips` and status patches exist |
 | M5 | Delivery list by status (waiting driver, failed, returned) | The queue behind `WAITING_DRIVER` and the returns desk | `Delivery` is only visible inside one order's detail |
-| M6 | Eligible drivers for a branch (on duty, no active trip) | Populating the driver picker in trip creation | `countAvailableDrivers` is a private service method; no route |
+| M6 | Eligible drivers for a branch (on duty, no active trip) | Resolved by `GET /delivery/drivers/eligible?branchId=`; the endpoint and trip creation share one eligibility query | `DeliveryController.findEligibleDrivers`, `DeliveryService.findEligibleDrivers` |
 | M7 | Job titles: list, create, deactivate | `jobTitleId` is required by `POST /employees` and optional on `POST /branch-managers`; `JobTitle` is never seeded; `DELIVERY_AGENT` must exist for any driver | `JobTitle` model + staff DTOs; no controller, no seed |
 | M8 | Branch opening hours and closures (read + write `BranchSchedule`) | Checkout refuses orders outside these hours; the owner cannot see or change them | Seeded 09:00–23:00 for every day; enforced in `checkout.service.ts`; no route |
 | M12 | Roles and their permissions (read) | A "roles and permissions" screen, and a permission-aware UI that is not hard-coded | `Role`, `Permission`, `RolePermission` are seeded and enforced, never exposed |

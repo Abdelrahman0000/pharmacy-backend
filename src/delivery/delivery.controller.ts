@@ -26,6 +26,7 @@ import { FindBranchZoneRatesDto } from './dto/branches-zone.dto/find-branch-zone
 import { UpdateBranchZoneRateDto } from './dto/branches-zone.dto/update-branch-zone-rate.dto.js';
 import { FindBranchRecommendationsDto } from './dto/branch-recommendation.dto/find-branch-recommendations.dto.js';
 import { CreateDeliveryTripDto } from './dto/trip.dto/create-delivery-trip.dto.js';
+import { FindEligibleDriversDto } from './dto/trip.dto/find-eligible-drivers.dto.js';
 import { ConfirmDeliveryDto } from './dto/trip.dto/confirm-delivery.dto.js';
 import { FailDeliveryDto } from './dto/trip.dto/fail-delivery.dto.js';
 import { InspectReturnDto } from './dto/trip.dto/inspect-return.dto.js';
@@ -138,6 +139,16 @@ export class DeliveryController {
     @Req() req: { user: { userId: number } },
   ) {
     return this.deliveryService.findBranchRecommendations(req.user.userId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_DELIVERY')
+  @Get('drivers/eligible')
+  findEligibleDrivers(
+    @Query() dto: FindEligibleDriversDto,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.findEligibleDrivers(req.user.userId, dto.branchId);
   }
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
