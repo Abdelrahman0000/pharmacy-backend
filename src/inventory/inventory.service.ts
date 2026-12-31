@@ -227,6 +227,7 @@ export class InventoryService {
   }
 
   async stockTransfer(
+    createdById: number,
     sourceBranchId: number,
     destinationBranchId: number,
     batchId: number,
@@ -279,6 +280,7 @@ export class InventoryService {
                 quantity,
                 quantityBefore: deductFromInventory.quantityBefore,
                 quantityAfter: deductFromInventory.quantityAfter,
+                createdById,
               },
             });
 
@@ -289,6 +291,7 @@ export class InventoryService {
                 quantity,
                 quantityBefore: addToInventory.quantity - quantity,
                 quantityAfter: addToInventory.quantity,
+                createdById,
               },
             });
 
@@ -393,6 +396,12 @@ export class InventoryService {
       this.prisma.stockMovement.findMany({
         where,
         include: {
+          createdBy: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
           inventory: {
             include: {
               branch: true,
@@ -427,7 +436,11 @@ export class InventoryService {
     };
   }
 
-  async stockInWithTransaction(tx: Prisma.TransactionClient, data: StockInDto) {
+  async stockInWithTransaction(
+    tx: Prisma.TransactionClient,
+    data: StockInDto,
+    createdById: number,
+  ) {
     const { branchId, batchId, quantity } = data;
 
     this.validatePositiveQuantity(quantity);
@@ -455,6 +468,7 @@ export class InventoryService {
         quantityBefore: incremented.quantity - quantity,
         quantityAfter: incremented.quantity,
         quantity,
+        createdById,
       },
     });
 
@@ -467,6 +481,7 @@ export class InventoryService {
   async stockOutWithTransaction(
     tx: Prisma.TransactionClient,
     data: StockOutDto,
+    createdById: number,
   ) {
     const { branchId, batchId, quantity } = data;
 
@@ -486,6 +501,7 @@ export class InventoryService {
         quantity,
         quantityBefore: deduction.quantityBefore,
         quantityAfter: deduction.quantityAfter,
+        createdById,
       },
     });
 
