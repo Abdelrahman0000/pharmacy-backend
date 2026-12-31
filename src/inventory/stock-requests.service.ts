@@ -24,6 +24,7 @@ import { CreateStockInRequestDto } from './dto/create-stock-in-request.dto.js';
 import { CreateStockOutRequestDto } from './dto/create-stock-out-request.dto.js';
 import { FilterStockRequestsDto } from './dto/filter-stock-requests.dto.js';
 import { FilterStockMovementsDto } from './dto/filter-stock-movements.dto.js';
+import { FilterStockLevelsDto } from './dto/filter-stock-levels.dto.js';
 
 type Actor = {
   id: number;
@@ -333,6 +334,128 @@ export class StockRequestsService {
         },
       });
     });
+  }
+
+
+  async findStockLevels(userId: number, filters: FilterStockLevelsDto) {
+    const actor = await this.getActor(userId);
+    this.assertCanView(actor);
+
+    const whereParts: Prisma.Sql[] = [];
+    if (actor.role !== 'COMPANY_OWNER') {
+      if (actor.branchIds.length === 0) {
+        return {
+          data: [],
+          pagination: {
+            total: 0,
+            page: filters.page,
+            limit: filters.limit,
+            totalPages: 0,
+          },
+        };
+      }
+      whereParts.push(Prisma.sql`i."branchId" IN (${Prisma.join(actor.branchIds)})`);
+    }
+
+    if (filters.branchId !== undefined) {
+      this.assertBranchAccess(actor, filters.branchId);
+      whereParts.push(Prisma.sql`i."branchId" = ${filters.branchId}`);
+    }
+
+    if (filters.productId !== undefined) {
+      whereParts.push(Prisma.sql`p.id = ${filters.productId}`);
+    }
+
+    if (filters.lowStockOnly === 'true') {
+      whereParts.push(
+        Prisma.sql`GREATEST(i.quantity - i."reservedQuantity", 0) <= ${filters.lowStockThreshold}`,
+      );
+    }
+
+    if (filters.expiryWithinDays !== undefined) {
+      const now = new Date();
+      const cutoff = new Date(now.getTime() + filters.expiryWithinDays * 24 * 60 * 60 * 1000);
+      whereParts.push(Prisma.sql`ba."expiryDate" >= ${now} AND ba."expiryDate" <= ${cutoff}`);
+    }
+
+    const whereSql = whereParts.length
+      ? Prisma.sql`WHERE ${Prisma.join(whereParts, ' AND ')}`
+      : Prisma.empty;
+    const skip = (filters.page - 1) * filters.limit;
+
+    const [rows, countRows] = await Promise.all([
+      this.prisma.$queryRaw<
+        {
+          id: number;
+          branchId: number;
+          branchName: string;
+          batchId: number;
+          batchNumber: string;
+          expiryDate: Date;
+          quantity: number;
+          reservedQuantity: number;
+          productId: number;
+          productName: string;
+        }[]
+      >(Prisma.sql`
+        SELECT
+          i.id,
+          i."branchId",
+          br.name AS "branchName",
+          i."batchId",
+          ba."batchNumber",
+          ba."expiryDate",
+          i.quantity,
+          i."reservedQuantity",
+          p.id AS "productId",
+          p.name AS "productName"
+        FROM "Inventory" i
+        INNER JOIN "Branch" br ON br.id = i."branchId"
+        INNER JOIN "Batch" ba ON ba.id = i."batchId"
+        INNER JOIN "Product" p ON p.id = ba."productId"
+        ${whereSql}
+        ORDER BY ba."expiryDate" ASC, p.name ASC, i.id ASC
+        LIMIT ${filters.limit}
+        OFFSET ${skip}
+      `),
+      this.prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`
+        SELECT COUNT(*)::bigint AS total
+        FROM "Inventory" i
+        INNER JOIN "Batch" ba ON ba.id = i."batchId"
+        INNER JOIN "Product" p ON p.id = ba."productId"
+        ${whereSql}
+      `),
+    ]);
+
+    const total = Number(countRows[0]?.total ?? 0);
+    const now = Date.now();
+    const data = rows.map((row) => {
+      const availableQuantity = Math.max(
+        row.quantity - row.reservedQuantity,
+        0,
+      );
+      const daysToExpiry = Math.ceil(
+        (new Date(row.expiryDate).getTime() - now) / (24 * 60 * 60 * 1000),
+      );
+
+      return {
+        ...row,
+        availableQuantity,
+        lowStock: availableQuantity <= filters.lowStockThreshold,
+        expiryStatus: daysToExpiry < 0 ? 'EXPIRED' : daysToExpiry <= 30 ? 'EXPIRING' : 'VALID',
+        daysToExpiry,
+      };
+    });
+
+    return {
+      data,
+      pagination: {
+        total,
+        page: filters.page,
+        limit: filters.limit,
+        totalPages: Math.ceil(total / filters.limit),
+      },
+    };
   }
 
   async findAllRequests(
