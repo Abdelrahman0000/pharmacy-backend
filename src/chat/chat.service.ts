@@ -510,7 +510,8 @@ export class ChatService {
         },
         include: {
           sender: { select: { id: true, name: true } },
-        });
+        },
+      });
 
       if (existingMessage) {
         shouldBroadcast = false;
@@ -734,7 +735,8 @@ export class ChatService {
         where: { id: message.id },
         include: {
           sender: { select: { id: true, name: true } },
-        });
+        },
+      });
     });
     if (shouldBroadcastQueueUpdate) {
       await this.chatRealtime.publishQueueUpdateForConversation(conversationId, {
