@@ -1,15 +1,9 @@
-import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize,
-  ArrayUnique,
-  IsArray,
-  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
   MaxLength,
-  Min,
 } from 'class-validator';
 
 export class SendMessageDto {
@@ -24,12 +18,4 @@ export class SendMessageDto {
   @IsUUID()
   clientMessageId: string;
 
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(4)
-  @ArrayUnique()
-  @Type(() => Number)
-  @IsInt({ each: true })
-  @Min(1, { each: true })
-  attachmentIds?: number[];
 }
