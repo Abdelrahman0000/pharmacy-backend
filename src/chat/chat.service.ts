@@ -1,98 +1,30 @@
-import { ConfigService } from '@nestjs/config';
 import {
   Injectable,
   NotFoundException,
   ForbiddenException,
   BadRequestException,
   ConflictException,
-  OnModuleInit,
-  OnModuleDestroy,
 } from '@nestjs/common';
 
 import {
   Prisma,
   ConversationStatus,
-  AttachmentStatus,
   ConversationCloseReason,
   MessageType,
 } from '../generated/prisma/client.js';
 import { ROLE_NAMES } from '../auth/role-names.js';
-import { ChatStorageService } from './chat-storage.service.js';
 import { ChatRealtimeService } from './chat-realtime.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ChatAccessService } from './chat-access/chat-access.service.js';
 
 @Injectable()
-export class ChatService implements OnModuleInit, OnModuleDestroy {
-  private cleanupInterval: ReturnType<typeof setInterval> | undefined;
+export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly chatAccess: ChatAccessService,
-    private readonly configService: ConfigService,
-    private readonly chatStorage: ChatStorageService,
     private readonly chatRealtime: ChatRealtimeService,
   ) {}
 
-  onModuleInit() {
-    void this.cleanupExpiredPendingAttachments().catch(() => undefined);
-    this.cleanupInterval = setInterval(() => {
-      void this.cleanupExpiredPendingAttachments().catch(() => undefined);
-    }, 60 * 60 * 1000);
-    this.cleanupInterval.unref?.();
-  }
-
-  onModuleDestroy() {
-    if (this.cleanupInterval) {
-      clearInterval(this.cleanupInterval);
-    }
-  }
-
-  async cleanupExpiredPendingAttachments() {
-    const expiredBefore = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const attachments = await this.prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ id: number; storageKey: string }>>`
-        SELECT "id", "storageKey"
-        FROM "MessageAttachment"
-        WHERE (
-          "status" = 'PENDING'::"AttachmentStatus"
-          AND "createdAt" < ${expiredBefore}
-        ) OR (
-          "status" = 'DELETED'::"AttachmentStatus"
-          AND "messageId" IS NULL
-        )
-        ORDER BY "createdAt" ASC
-        LIMIT 100
-        FOR UPDATE SKIP LOCKED
-      `;
-      if (rows.length === 0) return [];
-      const ids = rows.map((row) => row.id);
-      await tx.messageAttachment.updateMany({
-        where: { id: { in: ids }, status: AttachmentStatus.PENDING },
-        data: { status: AttachmentStatus.DELETED },
-      });
-      return rows;
-    });
-
-    const results = await Promise.allSettled(
-      attachments.map((attachment) => this.chatStorage.delete(attachment.storageKey)),
-    );
-    const successfullyDeletedIds = attachments
-      .filter((_, index) => results[index].status === 'fulfilled')
-      .map((attachment) => attachment.id);
-    if (successfullyDeletedIds.length > 0) {
-      await this.prisma.messageAttachment.deleteMany({
-        where: {
-          id: { in: successfullyDeletedIds },
-          status: AttachmentStatus.DELETED,
-          messageId: null,
-        },
-      });
-    }
-    return {
-      deleted: successfullyDeletedIds.length,
-      failed: results.length - successfullyDeletedIds.length,
-    };
-  }
  async getConversations(
   userId: number,
   page = 1,
@@ -510,17 +442,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
             name: true,
           },
         },
-        attachments: {
-          where: {
-            status: AttachmentStatus.ATTACHED,
-          },
-          select: {
-            id: true,
-            originalName: true,
-            mimeType: true,
-            sizeBytes: true,
-          },
-        },
       },
     });
 
@@ -550,7 +471,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     conversationId: number,
     body: string | undefined,
     clientMessageId: string,
-    attachmentIds: number[] = [],
     staffOnly = false,
   ) {
     await this.assertActorRoute(userId, staffOnly);
@@ -562,10 +482,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       where: { conversationId_clientMessageId: { conversationId, clientMessageId } },
       include: {
         sender: { select: { id: true, name: true } },
-        attachments: {
-          where: { status: AttachmentStatus.ATTACHED },
-          select: { id: true, originalName: true, mimeType: true, sizeBytes: true },
-        },
       },
     });
     if (existingMessage) {
@@ -592,12 +508,7 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         },
         include: {
           sender: { select: { id: true, name: true } },
-          attachments: {
-            where: { status: AttachmentStatus.ATTACHED },
-            select: { id: true, originalName: true, mimeType: true, sizeBytes: true },
-          },
-        },
-      });
+        });
 
       if (existingMessage) {
         shouldBroadcast = false;
@@ -608,35 +519,8 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         return existingMessage;
       }
 
-      if (attachmentIds.length > 4 || new Set(attachmentIds).size !== attachmentIds.length) {
-        throw new BadRequestException('A message can contain up to four unique attachments');
-      }
-      if (!body?.trim() && attachmentIds.length === 0) {
-        throw new BadRequestException('A message must contain text or an attachment');
-      }
-      for (const attachmentId of attachmentIds) {
-        await tx.$queryRaw`
-          SELECT "id"
-          FROM "MessageAttachment"
-          WHERE "id" = ${attachmentId}
-            AND "conversationId" = ${conversationId}
-            AND "uploadedById" = ${userId}
-          FOR UPDATE
-        `;
-      }
-      const pendingAttachments = attachmentIds.length > 0
-        ? await tx.messageAttachment.findMany({
-            where: {
-              id: { in: attachmentIds },
-              conversationId,
-              uploadedById: userId,
-              status: AttachmentStatus.PENDING,
-            },
-            select: { id: true },
-          })
-        : [];
-      if (pendingAttachments.length !== attachmentIds.length) {
-        throw new ConflictException('One or more attachments are invalid or already used');
+      if (!body?.trim()) {
+        throw new BadRequestException('A message must contain text');
       }
 
       let nextSeq = conversation.messageSeq + 1;
@@ -844,35 +728,11 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
-      if (attachmentIds.length > 0) {
-        const attached = await tx.messageAttachment.updateMany({
-          where: {
-            id: { in: attachmentIds },
-            conversationId,
-            uploadedById: userId,
-            status: AttachmentStatus.PENDING,
-          },
-          data: {
-            messageId: message.id,
-            status: AttachmentStatus.ATTACHED,
-            attachedAt: now,
-          },
-        });
-        if (attached.count !== attachmentIds.length) {
-          throw new ConflictException('One or more attachments could not be attached');
-        }
-      }
-
       return tx.message.findUnique({
         where: { id: message.id },
         include: {
           sender: { select: { id: true, name: true } },
-          attachments: {
-            where: { status: AttachmentStatus.ATTACHED },
-            select: { id: true, originalName: true, mimeType: true, sizeBytes: true },
-          },
-        },
-      });
+        });
     });
     if (shouldBroadcastQueueUpdate) {
       await this.chatRealtime.publishQueueUpdateForConversation(conversationId, {
@@ -887,85 +747,6 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       await this.chatRealtime.publishMessage(conversationId, message);
     }
     return message;
-  }
-  async uploadAttachment(
-    userId: number,
-    conversationId: number,
-    file: { buffer: Buffer; originalname: string; size: number },
-    staffOnly = false,
-  ) {
-    await this.assertActorRoute(userId, staffOnly);
-    if (!file?.buffer?.length || file.buffer.length > 5 * 1024 * 1024 || file.size !== file.buffer.length) {
-      throw new BadRequestException('Attachment must be a non-empty file no larger than 5 MB');
-    }
-    await this.chatAccess.assertCanView(userId, conversationId);
-    if (await this.isCustomer(userId)) {
-      await this.closeExpiredConversation(conversationId);
-    }
-    await this.chatAccess.assertCanReply(userId, conversationId);
-
-    const mimeType = this.detectAttachmentMime(file.buffer);
-    if (!mimeType) {
-      throw new BadRequestException('Only PDF, JPEG, PNG, and WebP files are allowed');
-    }
-    const storageKey = await this.chatStorage.save(file.buffer, mimeType);
-    try {
-      const originalName = (file.originalname.split(/[\\/]/).pop() || 'attachment')
-        .replace(/[\x00-\x1f\x7f]/g, '')
-        .slice(0, 255);
-      return await this.prisma.$transaction(async (tx) => {
-        await this.assertCanReplyInTransaction(tx, userId, conversationId);
-        const pendingCount = await tx.messageAttachment.count({
-          where: { conversationId, uploadedById: userId, status: AttachmentStatus.PENDING },
-        });
-        if (pendingCount >= 4) {
-          throw new ConflictException('You already have four pending attachments in this conversation');
-        }
-        return tx.messageAttachment.create({
-          data: {
-            conversationId,
-            uploadedById: userId,
-            storageKey,
-            originalName,
-            mimeType,
-            sizeBytes: file.size,
-          },
-          select: { id: true, originalName: true, mimeType: true, sizeBytes: true, status: true },
-        });
-      });
-    } catch (error) {
-      await this.chatStorage.delete(storageKey);
-      throw error;
-    }
-  }
-
-  async getAttachment(userId: number, attachmentId: number, staffOnly = false) {
-    await this.assertActorRoute(userId, staffOnly);
-    const attachment = await this.prisma.messageAttachment.findUnique({
-      where: { id: attachmentId },
-      select: {
-        id: true,
-        conversationId: true,
-        storageKey: true,
-        originalName: true,
-        mimeType: true,
-        status: true,
-      },
-    });
-    if (!attachment || attachment.status !== AttachmentStatus.ATTACHED) {
-      throw new NotFoundException('Attachment not found');
-    }
-    await this.chatAccess.assertCanView(userId, attachment.conversationId);
-    const buffer = await this.chatStorage.read(attachment.storageKey);
-    return { buffer, mimeType: attachment.mimeType, originalName: attachment.originalName };
-  }
-
-  private detectAttachmentMime(buffer: Buffer): string | null {
-    if (buffer.length >= 5 && buffer.subarray(0, 5).toString() === '%PDF-') return 'application/pdf';
-    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
-    if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-    if (buffer.length >= 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
-    return null;
   }
   async markAsRead(
     userId: number,
