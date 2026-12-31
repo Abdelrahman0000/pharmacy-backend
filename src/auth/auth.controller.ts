@@ -1,7 +1,8 @@
-import { Body, Controller, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import { AuthService } from './auth.service.js';
+import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -16,6 +17,12 @@ export class AuthController {
     private readonly authService: AuthService,
     private readonly rateLimit: RateLimitService,
   ) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Get('session')
+  async getSession(@Req() request: Request & { user: { userId: number } }) {
+    return this.authService.getSession(request.user.userId);
+  }
 
   @Post('register')
   async register(@Body() data: RegisterDto, @Req() request: Request) {

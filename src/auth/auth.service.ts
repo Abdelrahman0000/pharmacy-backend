@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  UnauthorizedException,
   Injectable,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -23,6 +24,90 @@ export class AuthService {
     private readonly emailService: EmailService,
     private readonly passwordService: PasswordService,
   ) {}
+
+  async getSession(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: {
+          select: {
+            name: true,
+            permissions: {
+              where: {
+                permission: { isActive: true },
+              },
+              select: {
+                permission: {
+                  select: { code: true },
+                },
+              },
+            },
+          },
+        },
+        branches: {
+          where: { endedAt: null },
+          select: {
+            branchId: true,
+            isOnDuty: true,
+            branch: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+          orderBy: { branchId: 'asc' },
+        },
+        jobTitles: {
+          where: {
+            endedAt: null,
+            isPrimary: true,
+            jobTitle: { isActive: true },
+          },
+          select: {
+            jobTitle: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+          orderBy: { startedAt: 'desc' },
+          take: 1,
+        },
+      },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException();
+    }
+
+    const isOwner = user.role.name === 'COMPANY_OWNER';
+
+    return {
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+      },
+      role: { name: user.role.name },
+      permissions: user.role.permissions.map(({ permission }) => permission.code),
+      branchScope: isOwner ? 'ALL' : 'ASSIGNED',
+      branches: isOwner
+        ? []
+        : user.branches.map(({ branch, isOnDuty }) => ({
+            id: branch.id,
+            name: branch.name,
+            isOnDuty,
+          })),
+      jobTitle: user.jobTitles[0]?.jobTitle ?? null,
+    };
+  }
 
   async register(data: RegisterDto) {
     const email = data.email.trim().toLowerCase();
