@@ -593,3 +593,26 @@ missing read endpoint (stock levels, expiry, trips, drivers, job titles, reports
 owner decision (cancellation, returns permission, discounts, payments). The list of what is missing
 is deliberately longer than the list of what ships first: the point of this document is that the
 difference is known.
+
+
+---
+
+## Implementation update — 2027-01-01
+
+The audit above is a historical snapshot and its original missing-item statements must not be read as current status. The following APIs are now proposed in open pull requests and remain subject to merge and deployment:
+
+| Method | Path | Permission / scope | Purpose |
+| --- | --- | --- | --- |
+| GET | `/branches/:id/schedule` | `MANAGE_BRANCHES`; company owner or assigned branch | Read weekly hours and date exceptions |
+| PUT | `/branches/:id/schedule` | `MANAGE_BRANCHES`; company owner or assigned branch | Atomically replace the branch schedule |
+| GET | `/access-control/roles` | Company owner only | List roles with assigned permissions |
+| GET | `/access-control/permissions` | Company owner only | List permission definitions |
+| PUT | `/access-control/roles/:id/permissions` | Company owner only | Replace a role's permission assignments; company-owner role is protected |
+| GET | `/access-control/job-titles` | Company owner only | List active and inactive job titles |
+| POST | `/access-control/job-titles` | Company owner only | Create a job title |
+| PATCH | `/access-control/job-titles/:id` | Company owner only | Update, activate, or deactivate a job title; assigned active titles cannot be deactivated |
+| DELETE | `/access-control/job-titles/:id` | Company owner only | Deactivate a job title |
+| GET | `/access-control/role-history` | Company owner only | Read the latest 200 role-change records |
+| GET | `/reports/summary` | `VIEW_SALES`; own branches or owner-wide | Summarize sales, returns, orders by status, and sales by branch for a date range |
+
+The corresponding pull requests are #39 (branch schedules), #40 (access control), and #41 (operational reports). Until merged, the endpoints above are not part of `main` and must not be treated as available in production.
