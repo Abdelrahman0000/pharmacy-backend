@@ -609,6 +609,7 @@ The audit above is a historical snapshot and its original missing-item statement
 | GET | `/access-control/permissions` | Company owner only | List permission definitions |
 | PUT | `/access-control/roles/:id/permissions` | Company owner only | Replace a role's permission assignments; company-owner role is protected |
 | GET | `/access-control/job-titles` | Company owner only | List active and inactive job titles |
+| GET | `/access-control/job-titles/active` | Active staff manager permission | List active job titles for employee and branch-manager forms |
 | POST | `/access-control/job-titles` | Company owner only | Create a job title |
 | PATCH | `/access-control/job-titles/:id` | Company owner only | Update, activate, or deactivate a job title; assigned active titles cannot be deactivated |
 | DELETE | `/access-control/job-titles/:id` | Company owner only | Deactivate a job title |
