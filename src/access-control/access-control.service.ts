@@ -106,6 +106,12 @@ export class AccessControlService {
 
   async createJobTitle(userId: number, body: { name?: string; description?: string }) {
     await this.assertOwner(userId);
+    if (body.name !== undefined && typeof body.name !== 'string') {
+      throw new BadRequestException('Job title name must be a string');
+    }
+    if (body.description !== undefined && typeof body.description !== 'string') {
+      throw new BadRequestException('Job title description must be a string');
+    }
     const name = body.name?.trim();
     if (!name || name.length < 2 || name.length > 60) {
       throw new BadRequestException('Job title name must contain 2 to 60 characters');
@@ -126,6 +132,15 @@ export class AccessControlService {
     await this.assertOwner(userId);
     if (body.name === undefined && body.description === undefined && body.isActive === undefined) {
       throw new BadRequestException('At least one field is required');
+    }
+    if (body.name !== undefined && typeof body.name !== 'string') {
+      throw new BadRequestException('Job title name must be a string');
+    }
+    if (body.description !== undefined && typeof body.description !== 'string') {
+      throw new BadRequestException('Job title description must be a string');
+    }
+    if (body.isActive !== undefined && typeof body.isActive !== 'boolean') {
+      throw new BadRequestException('isActive must be a boolean');
     }
     if (body.name !== undefined && (body.name.trim().length < 2 || body.name.trim().length > 60)) {
       throw new BadRequestException('Job title name must contain 2 to 60 characters');
