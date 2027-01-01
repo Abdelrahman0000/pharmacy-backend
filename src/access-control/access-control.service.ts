@@ -149,6 +149,12 @@ export class AccessControlService {
     if (!existing) {
       throw new NotFoundException('Job title not found');
     }
+    if (body.isActive === false && existing.isActive) {
+      const activeAssignments = await this.prisma.userJobTitle.count({ where: { jobTitleId: id, endedAt: null } });
+      if (activeAssignments > 0) {
+        throw new ConflictException('This job title is assigned to active staff and cannot be deactivated');
+      }
+    }
     try {
       return await this.prisma.jobTitle.update({
         where: { id },
