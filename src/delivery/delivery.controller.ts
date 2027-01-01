@@ -168,6 +168,16 @@ export class DeliveryController {
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_DELIVERY')
+  @Get('trips/:id')
+  findTrip(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.findTrip(req.user.userId, id);
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_DELIVERY')
   @Post('trips')
   createTrip(
     @Body() dto: CreateDeliveryTripDto,
