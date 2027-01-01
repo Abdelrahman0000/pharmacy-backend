@@ -456,9 +456,13 @@ export class OrdersService {
       );
     }
 
-    if (order.delivery) {
+    if (
+      order.delivery &&
+      (order.delivery.status !== DeliveryStatus.WAITING_DRIVER ||
+        order.delivery.tripId !== null)
+    ) {
       throw new ConflictException(
-        'Orders with a delivery record cannot be cancelled directly',
+        'Assigned or active deliveries cannot be cancelled directly',
       );
     }
 
@@ -514,6 +518,23 @@ export class OrdersService {
 
       if (released.count !== 1) {
         throw new ConflictException('Order allocation has already changed');
+      }
+    }
+
+    if (order.delivery) {
+      const cancelledDelivery = await tx.delivery.updateMany({
+        where: {
+          id: order.delivery.id,
+          status: DeliveryStatus.WAITING_DRIVER,
+          tripId: null,
+        },
+        data: {
+          status: DeliveryStatus.CANCELLED,
+        },
+      });
+
+      if (cancelledDelivery.count !== 1) {
+        throw new ConflictException('Delivery status has changed');
       }
     }
 
@@ -608,10 +629,11 @@ export class OrdersService {
 
       if (
         order.status !== OrderStatus.PENDING &&
-        order.status !== OrderStatus.PREPARING
+        order.status !== OrderStatus.PREPARING &&
+        order.status !== OrderStatus.READY_FOR_DELIVERY
       ) {
         throw new ConflictException(
-          'Staff can only cancel PENDING or PREPARING orders',
+          'Staff can only cancel PENDING, PREPARING, or unassigned READY_FOR_DELIVERY orders',
         );
       }
 
