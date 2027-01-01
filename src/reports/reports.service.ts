@@ -255,9 +255,9 @@ export class ReportsService {
       }),
       this.prisma.user.findMany({
         where: staffWhere,
-        select: { role: { select: { name: true } }, branches: { where: { endedAt: null, branch: { isActive: true } }, select: { branchId: true, branch: { select: { name: true } } } } },
+        select: { role: { select: { name: true } }, branches: { where: { endedAt: null, branch: { isActive: true }, ...(scopedBranchIds ? { branchId: { in: scopedBranchIds } } : {}) }, select: { branchId: true, branch: { select: { name: true } } } } },
       }),
-      this.prisma.branch.findMany({ where: { isActive: true, ...(scopedBranchIds ? { id: { in: scopedBranchIds } } : {}) }, select: { id: true, name: true } }),
+      this.prisma.branch.findMany({ where: { isActive: true, ...(scopedBranchIds ? { id: { in: scopedBranchIds } } : {}) }, orderBy: { id: 'asc' }, select: { id: true, name: true } }),
       this.prisma.branch.groupBy({ by: ['isActive'], where: scopedBranchIds ? { id: { in: scopedBranchIds } } : {}, _count: { _all: true }, orderBy: { isActive: 'desc' } }),
       this.prisma.inventory.findMany({
         where: { ...(scopedBranchIds ? { branchId: { in: scopedBranchIds } } : {}), branch: { isActive: true } },
