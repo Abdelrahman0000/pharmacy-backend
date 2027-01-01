@@ -17,6 +17,7 @@ import { CreateSaleDto } from './dto/create-sale.dto.js';
 import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
 import { GetSaleDto } from './dto/get-sale.dto.js';
 import { GetSaleReturnDto } from './dto/get-sale-reaturn.dto.js';
+import { GetSalesReportDto } from './dto/get-sales-report.dto.js';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
@@ -55,6 +56,15 @@ export class SalesController {
     @Query() data: GetSaleReturnDto,
   ) {
     return this.salesService.findAllSalesReturn(req.user.userId, data);
+  }
+
+  @Get('report-summary')
+  @Permissions('VIEW_SALES')
+  getReportSummary(
+    @Req() req: AuthenticatedRequest,
+    @Query() filters: GetSalesReportDto,
+  ) {
+    return this.salesService.getReportSummary(req.user.userId, filters);
   }
 
   @Get(':id')
