@@ -2127,6 +2127,8 @@ export class DeliveryService {
               },
             });
 
+            await this.markTripReturningWhenStopsFinished(tx, delivery.trip.id);
+
             await tx.orderEvent.create({
               data: {
                 orderId,
@@ -2860,6 +2862,45 @@ export class DeliveryService {
     throw new ConflictException('Transaction failed. Please try again.');
   }
 
+  private async markTripReturningWhenStopsFinished(
+    tx: Prisma.TransactionClient,
+    tripId: number,
+  ) {
+    const trip = await tx.deliveryTrip.findUnique({
+      where: { id: tripId },
+      select: {
+        status: true,
+        deliveries: {
+          select: {
+            status: true,
+            order: { select: { paymentStatus: true } },
+          },
+        },
+      },
+    });
+
+    if (!trip || trip.status !== DeliveryTripStatus.IN_PROGRESS || trip.deliveries.length === 0) {
+      return;
+    }
+
+    const allStopsFinished = trip.deliveries.every((delivery) => {
+      if (delivery.status === DeliveryStatus.DELIVERED) {
+        return delivery.order.paymentStatus === PaymentStatus.COLLECTED;
+      }
+
+      return delivery.status === DeliveryStatus.FAILED || delivery.status === DeliveryStatus.RETURNED;
+    });
+
+    if (!allStopsFinished) {
+      return;
+    }
+
+    await tx.deliveryTrip.updateMany({
+      where: { id: tripId, status: DeliveryTripStatus.IN_PROGRESS },
+      data: { status: DeliveryTripStatus.RETURNING },
+    });
+  }
+
   async collectCash(userId: number, orderId: number) {
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
@@ -2991,6 +3032,8 @@ export class DeliveryService {
             if (updatedOrder.count !== 1) {
               throw new ConflictException('Payment has already been collected');
             }
+
+            await this.markTripReturningWhenStopsFinished(tx, delivery.trip.id);
 
             await tx.orderEvent.create({
               data: {
