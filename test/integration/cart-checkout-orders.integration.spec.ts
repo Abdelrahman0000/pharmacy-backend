@@ -515,7 +515,7 @@ describe('OrdersService lifecycle', () => {
 
     await prisma.inventory.update({
       where: { id: inventory.id },
-      data: { reservedQuantity: 0 },
+      data: { reservedQuantity: 99 },
     });
 
     const cancelled = await orders.cancelMine(fixture.customerId, order!.id);
@@ -541,7 +541,7 @@ describe('OrdersService lifecycle', () => {
 
     await prisma.inventory.update({
       where: { id: inventory.id },
-      data: { reservedQuantity: 2 },
+      data: { reservedQuantity: 99 },
     });
 
     await orders.cancelMine(fixture.customerId, firstOrder!.id);
@@ -559,6 +559,46 @@ describe('OrdersService lifecycle', () => {
         },
       });
     expect(remainingAllocation.quantity).toBe(2);
+  });
+
+  it('keeps inventory reservations consistent when checkout races with cancellation', async () => {
+    const order = await placedOrder();
+    const secondCustomer = await createUser(
+      prisma,
+      (await prisma.role.findUniqueOrThrow({ where: { name: 'CUSTOMER' } })).id,
+    );
+    const secondAddress = await createAddress(prisma, secondCustomer.id, fixture.zoneId);
+    await prisma.cart.create({
+      data: {
+        userId: secondCustomer.id,
+        branchId: fixture.branchId,
+        items: { create: { productId: fixture.productId, quantity: 2 } },
+      },
+    });
+
+    const results = await Promise.allSettled([
+      orders.cancelMine(fixture.customerId, order!.id),
+      checkout.checkout(
+        secondCustomer.id,
+        `key-${uniqueSuffix()}`,
+        checkoutDto({ addressId: secondAddress.id }),
+      ),
+    ]);
+
+    expect(results.every((result) => result.status === 'fulfilled')).toBe(true);
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    const activeReservations = await prisma.orderItemAllocation.aggregate({
+      where: {
+        inventoryId: inventory.id,
+        status: 'RESERVED',
+      },
+      _sum: { quantity: true },
+    });
+    expect(inventory.reservedQuantity).toBe(activeReservations._sum.quantity ?? 0);
+    expect(inventory.reservedQuantity).toBe(2);
   });
 
   it('does not allow a customer to cancel another customer order', async () => {
