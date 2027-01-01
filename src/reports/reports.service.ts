@@ -94,7 +94,7 @@ export class ReportsService {
         orderBy: { branchId: 'asc' },
       }),
       this.prisma.branch.findMany({
-        where: scopedBranchIds ? { id: { in: scopedBranchIds } } : { isActive: true },
+        where: scopedBranchIds ? { id: { in: scopedBranchIds } } : {},
         select: { id: true, name: true },
       }),
     ]);
