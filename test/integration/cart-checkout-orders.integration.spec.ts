@@ -468,6 +468,141 @@ describe('OrdersService lifecycle', () => {
     return checkout.checkout(fixture.customerId, `key-${uniqueSuffix()}`, checkoutDto());
   }
 
+  it('allows a customer to cancel their own PENDING order and releases its reservation', async () => {
+    const order = await placedOrder();
+
+    const cancelled = await orders.cancelMine(fixture.customerId, order!.id);
+
+    expect(cancelled.status).toBe('CANCELLED');
+    expect(cancelled.cancellationReason).toBe('CUSTOMER_REQUEST');
+    expect(cancelled.cancelledAt).not.toBeNull();
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(inventory.quantity).toBe(50);
+    expect(inventory.reservedQuantity).toBe(0);
+
+    const allocation = await prisma.orderItemAllocation.findFirstOrThrow({
+      where: { orderItem: { orderId: order!.id } },
+    });
+    expect(allocation.status).toBe('RELEASED');
+    expect(allocation.releasedAt).not.toBeNull();
+
+    const event = await prisma.orderEvent.findFirstOrThrow({
+      where: { orderId: order!.id, toValue: 'CANCELLED' },
+    });
+    expect(event.actorId).toBe(fixture.customerId);
+    expect(event.fromValue).toBe('PENDING');
+    expect(event.reason).toBe('Cancelled by customer');
+
+    expect(
+      await prisma.notification.count({
+        where: {
+          userId: fixture.customerId,
+          orderId: order!.id,
+          type: 'ORDER_CANCELLED',
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('does not allow a customer to cancel another customer order', async () => {
+    const order = await placedOrder();
+    const anotherCustomer = await createUser(
+      prisma,
+      (await prisma.role.findUniqueOrThrow({ where: { name: 'CUSTOMER' } })).id,
+    );
+
+    await expect(
+      orders.cancelMine(anotherCustomer.id, order!.id),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(inventory.reservedQuantity).toBe(2);
+  });
+
+  it('does not allow a customer to cancel after preparation starts', async () => {
+    const order = await placedOrder();
+    await orders.startPreparation(fixture.employeeId, order!.id);
+
+    await expect(
+      orders.cancelMine(fixture.customerId, order!.id),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(inventory.reservedQuantity).toBe(2);
+  });
+
+  it('allows staff to cancel a PREPARING order with a reason and releases stock', async () => {
+    const order = await placedOrder();
+    await orders.startPreparation(fixture.employeeId, order!.id);
+
+    const cancelled = await orders.cancelByStaff(
+      fixture.employeeId,
+      order!.id,
+      'صنف تالف وغير صالح للصرف',
+    );
+
+    expect(cancelled.status).toBe('CANCELLED');
+    expect(cancelled.cancellationReason).toBe('OTHER');
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(inventory.quantity).toBe(50);
+    expect(inventory.reservedQuantity).toBe(0);
+
+    const event = await prisma.orderEvent.findFirstOrThrow({
+      where: { orderId: order!.id, toValue: 'CANCELLED' },
+    });
+    expect(event.actorId).toBe(fixture.employeeId);
+    expect(event.fromValue).toBe('PREPARING');
+    expect(event.reason).toBe('صنف تالف وغير صالح للصرف');
+  });
+
+  it('requires a meaningful reason for staff cancellation', async () => {
+    const order = await placedOrder();
+
+    await expect(
+      orders.cancelByStaff(fixture.employeeId, order!.id, '  '),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    const stored = await prisma.order.findUniqueOrThrow({
+      where: { id: order!.id },
+    });
+    expect(stored.status).toBe('PENDING');
+  });
+
+  it('releases a reservation only once when customer cancellations race', async () => {
+    const order = await placedOrder();
+
+    const results = await Promise.allSettled([
+      orders.cancelMine(fixture.customerId, order!.id),
+      orders.cancelMine(fixture.customerId, order!.id),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(inventory.quantity).toBe(50);
+    expect(inventory.reservedQuantity).toBe(0);
+    expect(
+      await prisma.orderItemAllocation.count({
+        where: {
+          orderItem: { orderId: order!.id },
+          status: 'RELEASED',
+        },
+      }),
+    ).toBe(1);
+  });
+
   it('moves an order from PENDING to PREPARING and records the event', async () => {
     const order = await placedOrder();
 
