@@ -477,12 +477,15 @@ export class ReportsService {
       },
       charts: {
          salesTrend: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
-        profitTrend: [...profitByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({
-          date,
-          grossProfit: point.soldUnits === point.costedUnits ? Number(point.grossProfit.toFixed(2)) : null,
-          grossProfitAfterReturns: point.soldUnits === point.costedUnits && point.returnedUnits === point.returnedCostedUnits ? Number((point.grossProfit - point.returnedMargin).toFixed(2)) : null,
-        })),
-        purchasesTrend: [...purchasesByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
+        profitTrend: [...daily.keys()].sort().map((date) => {
+          const point = profitByDay.get(date) ?? { grossProfit: 0, soldUnits: 0, costedUnits: 0, returnedMargin: 0, returnedUnits: 0, returnedCostedUnits: 0 };
+          return {
+            date,
+            grossProfit: point.soldUnits === point.costedUnits ? Number(point.grossProfit.toFixed(2)) : null,
+            grossProfitAfterReturns: point.soldUnits === point.costedUnits && point.returnedUnits === point.returnedCostedUnits ? Number((point.grossProfit - point.returnedMargin).toFixed(2)) : null,
+          };
+        }),
+        purchasesTrend: [...daily.keys()].sort().map((date) => ({ date, ...(purchasesByDay.get(date) ?? { amount: 0, count: 0 }) })),
         topSuppliers: can('VIEW_PURCHASES') ? [...supplierTotals.values()].sort((a, b) => b.amount - a.amount).slice(0, 10) : [],
         returnsTrend: returnsRows.map((item) => ({ date: item.createdAt.toISOString().slice(0, 10), amount: Number(item.totalAmount) })),
         topProducts: [...productTotals.values()].sort((a, b) => b.units - a.units).slice(0, 10),
