@@ -9,6 +9,18 @@ import { ReportsService } from './reports.service.js';
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}
 
+  @Get('dashboard')
+  @Permissions('VIEW_SALES')
+  dashboard(
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Query('branchId') branchId: string | undefined,
+    @Req() req: { user: { userId: number } },
+  ) {
+    const parsedBranchId = branchId === undefined ? undefined : Number(branchId);
+    return this.reportsService.dashboard(req.user.userId, { from, to, branchId: parsedBranchId });
+  }
+
   @Get('summary')
   @Permissions('VIEW_SALES')
   summary(
