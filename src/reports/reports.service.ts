@@ -50,9 +50,9 @@ export class ReportsService {
     const toExclusive = new Date(to);
     toExclusive.setUTCDate(toExclusive.getUTCDate() + 1);
 
-    const scopedBranchIds = actor.role.name === 'COMPANY_OWNER'
-      ? undefined
-      : query.branchId === undefined ? branchIds : [query.branchId];
+    const scopedBranchIds = query.branchId !== undefined
+      ? [query.branchId]
+      : actor.role.name === 'COMPANY_OWNER' ? undefined : branchIds;
 
     const salesWhere: Prisma.SalesWhereInput = {
       status: 'COMPLETED',
