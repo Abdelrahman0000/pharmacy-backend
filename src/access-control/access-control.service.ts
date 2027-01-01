@@ -83,12 +83,27 @@ export class AccessControlService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      const previous = await tx.rolePermission.findMany({
+        where: { roleId },
+        select: { permissionId: true },
+        orderBy: { permissionId: 'asc' },
+      });
       await tx.rolePermission.deleteMany({ where: { roleId } });
       if (permissionIds.length > 0) {
         await tx.rolePermission.createMany({
           data: permissionIds.map((permissionId) => ({ roleId, permissionId })),
         });
       }
+      await tx.accessAuditLog.create({
+        data: {
+          actorId: userId,
+          action: 'ROLE_PERMISSIONS_UPDATED',
+          targetType: 'Role',
+          targetId: String(roleId),
+          before: { permissionIds: previous.map(({ permissionId }) => permissionId) },
+          after: { permissionIds: [...permissionIds].sort((a, b) => a - b) },
+        },
+      });
     });
 
     return this.prisma.role.findUnique({
@@ -206,11 +221,22 @@ export class AccessControlService {
 
   async deactivateJobTitle(userId: number, id: number) {
     await this.assertOwner(userId);
-    const title = await this.prisma.jobTitle.findUnique({ where: { id } });
-    if (!title) {
-      throw new NotFoundException('Job title not found');
-    }
-    return this.prisma.jobTitle.update({ where: { id }, data: { isActive: false } });
+    return this.prisma.$transaction(async (tx) => {
+      const title = await tx.jobTitle.findUnique({ where: { id } });
+      if (!title) {
+        throw new NotFoundException('Job title not found');
+      }
+      if (!title.isActive) {
+        return title;
+      }
+      const activeAssignments = await tx.userJobTitle.count({
+        where: { jobTitleId: id, endedAt: null },
+      });
+      if (activeAssignments > 0) {
+        throw new ConflictException('This job title is assigned to active staff and cannot be deactivated');
+      }
+      return tx.jobTitle.update({ where: { id }, data: { isActive: false } });
+    });
   }
 
   async getRoleHistory(userId: number, targetUserId?: number) {
