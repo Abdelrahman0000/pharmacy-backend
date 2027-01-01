@@ -23,6 +23,7 @@ import { CreateSaleReturnDto } from './dto/create-sales-return.dto.js';
 import { CreateSaleReturnItemDto } from './dto/create-sale-return-item.dto.js';
 import { GetSaleDto } from './dto/get-sale.dto.js';
 import { GetSaleReturnDto } from './dto/get-sale-reaturn.dto.js';
+import { GetSalesReportDto } from './dto/get-sales-report.dto.js';
 
 type Actor = {
   id: number;
@@ -779,6 +780,67 @@ export class SalesService {
     throw new ServiceUnavailableException(
       'Sales return transaction failed after maximum retry attempts',
     );
+  }
+
+  async getReportSummary(userId: number, filters: GetSalesReportDto) {
+    const actor = await this.getActor(userId);
+    if (filters.branchId !== undefined) {
+      this.assertBranchAccess(actor, filters.branchId);
+    }
+
+    const from = new Date(filters.from + 'T00:00:00.000Z');
+    const to = new Date(filters.to + 'T23:59:59.999Z');
+    if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to) {
+      throw new BadRequestException('Invalid report date range');
+    }
+
+    const branchScope = actor.role === 'COMPANY_OWNER'
+      ? {}
+      : { branchId: { in: actor.branchIds } };
+    const baseWhere = {
+      ...branchScope,
+      ...(filters.branchId !== undefined ? { branchId: filters.branchId } : {}),
+      createdAt: { gte: from, lte: to },
+    };
+
+    const [completed, cancelledCount, returned] = await Promise.all([
+      this.prisma.sales.aggregate({
+        where: { ...baseWhere, status: 'COMPLETED' },
+        _sum: { totalAmount: true },
+        _count: { _all: true },
+      }),
+      this.prisma.sales.count({
+        where: { ...baseWhere, status: 'CANCELLED' },
+      }),
+      this.prisma.salesReturn.aggregate({
+        where: {
+          createdAt: { gte: from, lte: to },
+          sales: {
+            is: {
+              ...branchScope,
+              ...(filters.branchId !== undefined ? { branchId: filters.branchId } : {}),
+            },
+          },
+        },
+        _sum: { totalAmount: true },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const grossSales = Number(completed._sum.totalAmount ?? 0);
+    const returnsAmount = Number(returned._sum.totalAmount ?? 0);
+    return {
+      from: filters.from,
+      to: filters.to,
+      branchId: filters.branchId ?? null,
+      completedSalesCount: completed._count._all,
+      cancelledSalesCount: cancelledCount,
+      grossSales,
+      returnsCount: returned._count._all,
+      returnsAmount,
+      netSales: grossSales - returnsAmount,
+      averageSale: completed._count._all > 0 ? grossSales / completed._count._all : 0,
+    };
   }
 
   async findAllSales(userId: number, data: GetSaleDto) {
