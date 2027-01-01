@@ -985,6 +985,66 @@ export class DeliveryService {
   }
   // start trip
 
+  async findTrips(userId: number, branchId?: number) {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        isActive: true,
+        role: { select: { name: true, isActive: true } },
+        branches: {
+          where: { endedAt: null, branch: { isActive: true } },
+          select: { branchId: true },
+        },
+      },
+    });
+
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    if (!['BRANCH_MANAGER', 'MULTI_BRANCH_MANAGER', 'COMPANY_OWNER'].includes(actor.role.name)) {
+      throw new ForbiddenException('You are not allowed to view delivery trips');
+    }
+
+    const branchIds = actor.branches.map((branch) => branch.branchId);
+    if (branchId !== undefined && actor.role.name !== 'COMPANY_OWNER' && !branchIds.includes(branchId)) {
+      throw new ForbiddenException('You are not allowed to access this branch');
+    }
+
+    return this.prisma.deliveryTrip.findMany({
+      where: {
+        ...(actor.role.name !== 'COMPANY_OWNER' && {
+          branchId: branchId === undefined ? { in: branchIds } : branchId,
+        }),
+        ...(branchId !== undefined && { branchId }),
+      },
+      include: {
+        branch: { select: { id: true, name: true } },
+        driver: { select: { id: true, name: true, phone: true } },
+        deliveries: {
+          orderBy: { stopOrder: 'asc' },
+          omit: { otpHash: true },
+          include: {
+            order: {
+              select: {
+                id: true,
+                orderNumber: true,
+                status: true,
+                recipientName: true,
+                recipientPhone: true,
+                addressSnapshot: true,
+                totalAmount: true,
+                paymentMethod: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
   async createTrip(userId: number, dto: CreateDeliveryTripDto) {
     if (dto.orderIds.length > MAX_STOPS_PER_TRIP) {
       throw new BadRequestException(
