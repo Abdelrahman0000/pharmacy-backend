@@ -22,7 +22,7 @@ describe('ReportsService.dashboard', () => {
     const ownerRole = await createRole(prisma, 'COMPANY_OWNER');
     const owner = await createUser(prisma, ownerRole.id);
     const firstBranch = await createBranch(prisma);
-    await createBranch(prisma);
+    const secondBranch = await createBranch(prisma);
     const employeeRole = await createRole(prisma, 'EMPLOYEE');
     const employee = await createUser(prisma, employeeRole.id);
     await assignBranch(prisma, employee.id, firstBranch.id);
@@ -42,14 +42,21 @@ describe('ReportsService.dashboard', () => {
     expect(result.metrics.activeBranches).toBe(2);
     expect(result.metrics.activeStaff).toBe(1);
     expect(result.metrics.inactiveBranches).toBe(0);
+    expect(result.metrics.orderCount).toBeNull();
     expect(result.charts.salesTrend).toHaveLength(3);
     expect(result.charts.salesTrend).toEqual([
       { date: from, sales: 0, orders: 0, units: 0, returns: 0 },
       { date: middle, sales: 0, orders: 0, units: 0, returns: 0 },
       { date: to, sales: 0, orders: 0, units: 0, returns: 0 },
     ]);
-    expect(result.charts.staffByBranch).toEqual([{ branchId: firstBranch.id, branchName: firstBranch.name, count: 1 }]);
-    expect(result.charts.stockByBranch).toEqual([{ branchId: firstBranch.id, totalUnits: 10, reservedUnits: 2, availableUnits: 8, branchName: firstBranch.name }]);
+    expect(result.charts.staffByBranch).toEqual([
+      { branchId: firstBranch.id, branchName: firstBranch.name, count: 1 },
+      { branchId: secondBranch.id, branchName: secondBranch.name, count: 0 },
+    ]);
+    expect(result.charts.stockByBranch).toEqual([
+      { branchId: firstBranch.id, totalUnits: 10, reservedUnits: 2, availableUnits: 8, branchName: firstBranch.name },
+      { branchId: secondBranch.id, totalUnits: 0, reservedUnits: 0, availableUnits: 0, branchName: secondBranch.name },
+    ]);
   });
 
   it('rejects invalid branch filters and prevents access outside assigned branches', async () => {
@@ -65,6 +72,7 @@ describe('ReportsService.dashboard', () => {
     const scoped = await reports.dashboard(employee.id, {});
     expect(scoped.metrics.activeBranches).toBeNull();
     expect(scoped.metrics.activeStaff).toBeNull();
+    expect(scoped.metrics.orderCount).toBeNull();
     expect(scoped.charts.staffByBranch).toEqual([]);
     expect(scoped.charts.stockByBranch).toEqual([]);
   });
