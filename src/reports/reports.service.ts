@@ -125,7 +125,7 @@ export class ReportsService {
       where: { id: userId },
       select: {
         isActive: true,
-        role: { select: { name: true, isActive: true } },
+        role: { select: { name: true, isActive: true, permissions: { where: { permission: { isActive: true } }, select: { permission: { select: { code: true } } } } } },
         branches: { where: { endedAt: null, branch: { isActive: true } }, select: { branchId: true } },
       },
     });
