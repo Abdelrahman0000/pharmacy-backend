@@ -17,6 +17,7 @@ import {
 import {
   AllocationStatus,
   DeliveryStatus,
+  OrderCancellationReason,
   OrderEventType,
   OrderStatus,
   Prisma,
@@ -38,8 +39,12 @@ export class OrdersService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  private async getActor(userId: number): Promise<Actor> {
-    const user = await this.prisma.user.findUnique({
+  private async getActor(
+    userId: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<Actor> {
+    const db = tx ?? this.prisma;
+    const user = await db.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
@@ -419,6 +424,227 @@ export class OrdersService {
     }
 
     return order;
+  }
+
+  private async cancelOrderInTransaction(
+    tx: Prisma.TransactionClient,
+    order: Prisma.OrderGetPayload<{
+      include: {
+        items: {
+          include: {
+            allocations: true;
+          };
+        };
+        delivery: true;
+      };
+    }>,
+    actorId: number,
+    cancellationReason: OrderCancellationReason,
+    reason: string,
+  ) {
+    const allocations = order.items.flatMap((item) => item.allocations);
+
+    if (
+      allocations.length === 0 ||
+      order.items.some((item) => item.allocations.length === 0) ||
+      allocations.some(
+        (allocation) => allocation.status !== AllocationStatus.RESERVED,
+      )
+    ) {
+      throw new ConflictException(
+        'Order reservations are not available for cancellation',
+      );
+    }
+
+    if (
+      order.delivery &&
+      (order.delivery.status !== DeliveryStatus.WAITING_DRIVER ||
+        order.delivery.tripId !== null)
+    ) {
+      throw new ConflictException(
+        'Assigned or active deliveries cannot be cancelled directly',
+      );
+    }
+
+    const now = new Date();
+    const changed = await tx.order.updateMany({
+      where: {
+        id: order.id,
+        status: order.status,
+      },
+      data: {
+        status: OrderStatus.CANCELLED,
+        cancellationReason,
+        cancelledAt: now,
+      },
+    });
+
+    if (changed.count !== 1) {
+      throw new ConflictException('Order status has changed');
+    }
+
+    for (const allocation of allocations) {
+      const inventory = await tx.inventory.updateMany({
+        where: {
+          id: allocation.inventoryId,
+          branchId: order.branchId,
+          reservedQuantity: {
+            gte: allocation.quantity,
+          },
+        },
+        data: {
+          reservedQuantity: {
+            decrement: allocation.quantity,
+          },
+        },
+      });
+
+      if (inventory.count !== 1) {
+        throw new ConflictException(
+          'Inventory reservation could not be released',
+        );
+      }
+
+      const released = await tx.orderItemAllocation.updateMany({
+        where: {
+          id: allocation.id,
+          status: AllocationStatus.RESERVED,
+        },
+        data: {
+          status: AllocationStatus.RELEASED,
+          releasedAt: now,
+        },
+      });
+
+      if (released.count !== 1) {
+        throw new ConflictException('Order allocation has already changed');
+      }
+    }
+
+    if (order.delivery) {
+      const cancelledDelivery = await tx.delivery.updateMany({
+        where: {
+          id: order.delivery.id,
+          status: DeliveryStatus.WAITING_DRIVER,
+          tripId: null,
+        },
+        data: {
+          status: DeliveryStatus.CANCELLED,
+        },
+      });
+
+      if (cancelledDelivery.count !== 1) {
+        throw new ConflictException('Delivery status has changed');
+      }
+    }
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: order.id,
+        actorId,
+        type: OrderEventType.STATUS_CHANGED,
+        fromValue: order.status,
+        toValue: OrderStatus.CANCELLED,
+        reason,
+      },
+    });
+
+    await this.notificationsService.notifyOrderCancelled(tx, {
+      id: order.id,
+      orderNumber: order.orderNumber,
+      userId: order.userId,
+    });
+
+    return tx.order.findUniqueOrThrow({
+      where: { id: order.id },
+    });
+  }
+
+  async cancelMine(userId: number, orderId: number) {
+    return this.runTransaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: {
+          id: orderId,
+          userId,
+        },
+        include: {
+          items: {
+            include: {
+              allocations: true,
+            },
+          },
+          delivery: true,
+        },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+
+      if (order.status !== OrderStatus.PENDING) {
+        throw new ConflictException(
+          'Customers can only cancel PENDING orders',
+        );
+      }
+
+      return this.cancelOrderInTransaction(
+        tx,
+        order,
+        userId,
+        OrderCancellationReason.CUSTOMER_REQUEST,
+        'Cancelled by customer',
+      );
+    });
+  }
+
+  async cancelByStaff(userId: number, orderId: number, reason: string) {
+    const normalizedReason = reason.trim();
+
+    if (normalizedReason.length < 3 || normalizedReason.length > 500) {
+      throw new BadRequestException(
+        'Cancellation reason must be between 3 and 500 characters',
+      );
+    }
+
+    return this.runTransaction(async (tx) => {
+      const actor = await this.getActor(userId, tx);
+      const order = await tx.order.findFirst({
+        where: {
+          id: orderId,
+          ...this.getBranchScope(actor),
+        },
+        include: {
+          items: {
+            include: {
+              allocations: true,
+            },
+          },
+          delivery: true,
+        },
+      });
+
+      if (!order) {
+        throw new NotFoundException('Order not found');
+      }
+
+      if (
+        order.status !== OrderStatus.PENDING &&
+        order.status !== OrderStatus.PREPARING &&
+        order.status !== OrderStatus.READY_FOR_DELIVERY
+      ) {
+        throw new ConflictException(
+          'Staff can only cancel PENDING, PREPARING, or unassigned READY_FOR_DELIVERY orders',
+        );
+      }
+
+      return this.cancelOrderInTransaction(
+        tx,
+        order,
+        actor.id,
+        OrderCancellationReason.OTHER,
+        normalizedReason,
+      );
+    });
   }
 
   async startPreparation(userId: number, orderId: number) {
