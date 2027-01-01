@@ -42,7 +42,7 @@ describe('ReportsService.dashboard', () => {
     expect(result.metrics.activeBranches).toBe(2);
     expect(result.metrics.activeStaff).toBe(1);
     expect(result.metrics.inactiveBranches).toBe(0);
-    expect(result.metrics.orderCount).toBeNull();
+    expect(result.metrics.orderCount).toBe(0);
     expect(result.charts.salesTrend).toHaveLength(3);
     expect(result.charts.salesTrend).toEqual([
       { date: from, sales: 0, orders: 0, units: 0, returns: 0 },
