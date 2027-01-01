@@ -565,6 +565,31 @@ describe('OrdersService lifecycle', () => {
     expect(event.reason).toBe('صنف تالف وغير صالح للصرف');
   });
 
+  it('allows staff to cancel a READY_FOR_DELIVERY order before driver assignment', async () => {
+    const order = await placedOrder();
+    await orders.startPreparation(fixture.employeeId, order!.id);
+    await orders.markReady(fixture.employeeId, order!.id);
+
+    const cancelled = await orders.cancelByStaff(
+      fixture.employeeId,
+      order!.id,
+      'تم اكتشاف تلف في أحد الأصناف قبل التسليم للمندوب',
+    );
+
+    expect(cancelled.status).toBe('CANCELLED');
+    const delivery = await prisma.delivery.findUniqueOrThrow({
+      where: { orderId: order!.id },
+    });
+    expect(delivery.status).toBe('CANCELLED');
+    expect(delivery.tripId).toBeNull();
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    expect(inventory.quantity).toBe(50);
+    expect(inventory.reservedQuantity).toBe(0);
+  });
+
   it('requires a meaningful reason for staff cancellation', async () => {
     const order = await placedOrder();
 
