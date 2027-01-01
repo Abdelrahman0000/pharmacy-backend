@@ -2954,12 +2954,9 @@ export class DeliveryService {
               throw new ConflictException('Delivery has no assigned trip');
             }
 
-            if (
-              delivery.trip.driverId !== userId ||
-              delivery.trip.status !== DeliveryTripStatus.IN_PROGRESS
-            ) {
+            if (delivery.trip.driverId !== userId) {
               throw new ForbiddenException(
-                'You are not assigned to this active trip',
+                'You are not assigned to this trip',
               );
             }
 
@@ -2999,6 +2996,10 @@ export class DeliveryService {
               delivery.cashCollectedAmount !== null
             ) {
               throw new ConflictException('Payment has already been collected');
+            }
+
+            if (delivery.trip.status !== DeliveryTripStatus.IN_PROGRESS) {
+              throw new ConflictException('Trip is not in progress');
             }
 
             const now = new Date();
