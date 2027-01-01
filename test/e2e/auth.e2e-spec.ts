@@ -75,7 +75,7 @@ describe('E2E auth: registration', () => {
     const response = await http().post('/auth/register').send({
       name: 'Duplicate',
       email: 'duplicate@example.com',
-      phone: '+201333333333',
+      phone: '+201522222222',
       password: 'Password123!',
     });
 
@@ -87,7 +87,7 @@ describe('E2E auth: registration', () => {
     const response = await http().post('/auth/register').send({
       name: 'Privilege Escalation',
       email: 'escalate@example.com',
-      phone: '+201444444444',
+      phone: '+201544444444',
       password: 'Password123!',
       roleId: 1,
     });
@@ -116,7 +116,7 @@ describe('E2E auth: email verification', () => {
       .send({
         name: 'Verify Me',
         email: 'verify-me@example.com',
-        phone: '+201666666666',
+        phone: '+201566666666',
         password: 'Password123!',
       })
       .expect(201);

@@ -1,14 +1,16 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
   IsInt,
   IsNotEmpty,
   IsOptional,
+  IsPhoneNumber,
   IsString,
   Matches,
   MaxLength,
   Min,
 } from 'class-validator';
+import { normalizeEgyptianPhone } from '../../common/validation/normalize-egyptian-phone.js';
 
 export class UpdateBranchManagerDto {
   @IsOptional()
@@ -25,8 +27,9 @@ export class UpdateBranchManagerDto {
   email?: string;
 
   @IsOptional()
+  @Transform(({ value }) => normalizeEgyptianPhone(value))
   @IsString()
-  @IsNotEmpty()
+  @IsPhoneNumber('EG', { message: 'phone must be a valid Egyptian phone number' })
   phone?: string;
 
   @IsOptional()
