@@ -617,3 +617,14 @@ The audit above is a historical snapshot and its original missing-item statement
 | GET | `/reports/summary` | `VIEW_SALES`; own branches or owner-wide | Summarize sales, returns, orders by status, and sales by branch for a date range |
 
 The corresponding pull requests are #39 (branch schedules) and #43 (access control plus operational reports). Until merged, the endpoints above are not part of `main` and must not be treated as available in production.
+
+
+## Current implementation and deployment status — 2027-01-01
+
+This status supersedes historical implementation-update tables above.
+
+- Backend PR #43 consolidated owner access-control and operational reports. Backend PR #47 added order cancellation. Both are merged into `main`.
+- Dashboard PR #33 and storefront PR #22 contain the corresponding merged dashboard and customer cancellation work. The superseded PRs were closed without merging.
+- The historical `remove_chat_schema` migration remains in the repository by design so databases that once had chat tables can remove them. It is not evidence that chat is still a feature.
+- The current backend production deployment is READY but points to an older commit than the reviewed `main`. Production database migration history is also behind the latest repository migration.
+- Current follow-up PRs for session revocation/access auditing, first-owner bootstrap, and chat runtime cleanup are tracked separately and are not yet merged.

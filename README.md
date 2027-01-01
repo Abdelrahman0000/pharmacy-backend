@@ -384,3 +384,12 @@ being sent. No test performs a network call.
 | 7 | AI features | Planned |
 | 8 | Delivery | Planned |
 | 9 | Deeper multi-branch operations | Planned |
+
+
+## Current deployment and database verification — 2027-01-01
+
+- The backend `main` reviewed for this status is `cff7f6b7a490a45411facc5626df59419d68996c`.
+- The latest Vercel Production deployment observed during the review was `READY` at commit `75f1e8ea5a34cd0dafb00eed737efdac0d9976ac`. A READY deployment is not proof that it matches current `main`.
+- Neon project `pharmacy-production` has one branch, `production`. Its `_prisma_migrations` table reports 30 successful migrations, with the latest applied migration `20261221180000_add_auth_rate_limit_counters` (2026-12-27). The repository's `20270101123700_remove_chat_schema` migration is not recorded as applied.
+- The live database has no `Conversation` or `Message` tables. It also does not yet have the `AccessAuditLog` table or `User.sessionVersion` column proposed in backend PR #48.
+- Do not apply pending migrations to Production until the matching backend change is merged, CI is green, and the migration has been tested against a disposable Neon branch. No production migration, seed, or deployment was performed during this verification.
