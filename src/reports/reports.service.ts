@@ -384,6 +384,10 @@ export class ReportsService {
       point.orders += 1;
       daily.set(date, point);
     }
+    for (const day = new Date(from); day <= to; day.setUTCDate(day.getUTCDate() + 1)) {
+      const date = day.toISOString().slice(0, 10);
+      if (!daily.has(date)) daily.set(date, { sales: 0, orders: 0, units: 0, returns: 0 });
+    }
     const customerSales = new Map<number, number>();
     for (const sale of salesRows) if (sale.userId !== null) customerSales.set(sale.userId, (customerSales.get(sale.userId) ?? 0) + 1);
     const uniqueCustomers = customerSales.size;
