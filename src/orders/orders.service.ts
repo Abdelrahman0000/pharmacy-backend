@@ -483,6 +483,27 @@ export class OrdersService {
       throw new ConflictException('Order status has changed');
     }
 
+    const inventoryIds = [
+      ...new Set(allocations.map((allocation) => allocation.inventoryId)),
+    ].sort((a, b) => a - b);
+
+    for (const inventoryId of inventoryIds) {
+      const lockedInventory = await tx.$queryRaw<
+        Array<{ id: number; branchId: number }>
+      >(
+        Prisma.sql`SELECT "id", "branchId" FROM "Inventory" WHERE "id" = ${inventoryId} FOR UPDATE`,
+      );
+
+      if (
+        lockedInventory.length !== 1 ||
+        lockedInventory[0].branchId !== order.branchId
+      ) {
+        throw new ConflictException(
+          'Inventory record is unavailable for this order branch',
+        );
+      }
+    }
+
     for (const allocation of allocations) {
       const released = await tx.orderItemAllocation.updateMany({
         where: {
@@ -498,11 +519,13 @@ export class OrdersService {
       if (released.count !== 1) {
         throw new ConflictException('Order allocation has already changed');
       }
+    }
 
+    for (const inventoryId of inventoryIds) {
       const remainingReservations =
         await tx.orderItemAllocation.aggregate({
           where: {
-            inventoryId: allocation.inventoryId,
+            inventoryId,
             status: AllocationStatus.RESERVED,
           },
           _sum: {
@@ -512,7 +535,7 @@ export class OrdersService {
 
       const inventory = await tx.inventory.updateMany({
         where: {
-          id: allocation.inventoryId,
+          id: inventoryId,
           branchId: order.branchId,
         },
         data: {
@@ -522,7 +545,7 @@ export class OrdersService {
 
       if (inventory.count !== 1) {
         throw new ConflictException(
-          'Inventory record could not be updated after releasing its reservation',
+          'Inventory record could not be reconciled after releasing reservations',
         );
       }
     }
