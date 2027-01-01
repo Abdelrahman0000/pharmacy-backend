@@ -422,18 +422,21 @@ export class ReportsService {
     const stockByProduct = new Map<string, number>();
     let totalUnits = 0;
     let reservedUnits = 0;
+    let availableUnits = 0;
     const stockByBranch = new Map<number, { branchId: number; totalUnits: number; reservedUnits: number; availableUnits: number }>();
     for (const row of inventoryRows) {
       const available = Math.max(0, row.quantity - row.reservedQuantity);
+      const sellableAvailable = row.batch.expiryDate >= now ? available : 0;
       totalUnits += row.quantity;
       reservedUnits += row.reservedQuantity;
+      availableUnits += sellableAvailable;
       const branchStock = stockByBranch.get(row.branchId) ?? { branchId: row.branchId, totalUnits: 0, reservedUnits: 0, availableUnits: 0 };
       branchStock.totalUnits += row.quantity;
       branchStock.reservedUnits += row.reservedQuantity;
-      branchStock.availableUnits += available;
+      branchStock.availableUnits += sellableAvailable;
       stockByBranch.set(row.branchId, branchStock);
       const key = `${row.branchId}:${row.batch.productId}`;
-      stockByProduct.set(key, (stockByProduct.get(key) ?? 0) + available);
+      stockByProduct.set(key, (stockByProduct.get(key) ?? 0) + sellableAvailable);
     }
     const outOfStockProducts = branchProducts.filter((item) => (stockByProduct.get(`${item.branchId}:${item.productId}`) ?? 0) <= 0).length;
     const salesByBranchMap = new Map<number, { salesCount: number; salesTotal: number }>();
@@ -471,7 +474,7 @@ export class ReportsService {
         repeatCustomerRate: can('VIEW_USERS') && uniqueCustomers > 0 ? Math.round((repeatCustomers / uniqueCustomers) * 100) : can('VIEW_USERS') ? 0 : null,
         totalStockUnits: can('VIEW_BATCHES') ? totalUnits : null,
         reservedStockUnits: can('VIEW_BATCHES') ? reservedUnits : null,
-        availableStockUnits: can('VIEW_BATCHES') ? Math.max(0, totalUnits - reservedUnits) : null,
+        availableStockUnits: can('VIEW_BATCHES') ? availableUnits : null,
         expiredBatches: can('VIEW_BATCHES') ? expiredBatches : null,
         expiringBatches: can('VIEW_BATCHES') ? expiringBatches : null,
         outOfStockProducts: can('VIEW_BATCHES') ? outOfStockProducts : null,
