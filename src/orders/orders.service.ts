@@ -484,27 +484,6 @@ export class OrdersService {
     }
 
     for (const allocation of allocations) {
-      const inventory = await tx.inventory.updateMany({
-        where: {
-          id: allocation.inventoryId,
-          branchId: order.branchId,
-          reservedQuantity: {
-            gte: allocation.quantity,
-          },
-        },
-        data: {
-          reservedQuantity: {
-            decrement: allocation.quantity,
-          },
-        },
-      });
-
-      if (inventory.count !== 1) {
-        throw new ConflictException(
-          'Inventory reservation could not be released',
-        );
-      }
-
       const released = await tx.orderItemAllocation.updateMany({
         where: {
           id: allocation.id,
@@ -518,6 +497,33 @@ export class OrdersService {
 
       if (released.count !== 1) {
         throw new ConflictException('Order allocation has already changed');
+      }
+
+      const remainingReservations =
+        await tx.orderItemAllocation.aggregate({
+          where: {
+            inventoryId: allocation.inventoryId,
+            status: AllocationStatus.RESERVED,
+          },
+          _sum: {
+            quantity: true,
+          },
+        });
+
+      const inventory = await tx.inventory.updateMany({
+        where: {
+          id: allocation.inventoryId,
+          branchId: order.branchId,
+        },
+        data: {
+          reservedQuantity: remainingReservations._sum.quantity ?? 0,
+        },
+      });
+
+      if (inventory.count !== 1) {
+        throw new ConflictException(
+          'Inventory record could not be updated after releasing its reservation',
+        );
       }
     }
 
