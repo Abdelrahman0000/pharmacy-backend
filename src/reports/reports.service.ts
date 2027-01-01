@@ -287,7 +287,7 @@ export class ReportsService {
         _count: { _all: true },
         orderBy: { status: 'asc' },
       }),
-      this.prisma.purchase.findMany({ where: purchaseWhere, select: { createdAt: true, totalAmount: true } }),
+      this.prisma.purchase.findMany({ where: purchaseWhere, select: { createdAt: true, totalAmount: true, supplier: { select: { id: true, name: true } } } }),
       this.prisma.salesReturn.findMany({
         where: { createdAt: { gte: from, lt: toExclusive }, ...(scopedBranchIds ? { sales: { branchId: { in: scopedBranchIds } } } : {}) },
         select: { createdAt: true, totalAmount: true },
@@ -396,6 +396,13 @@ export class ReportsService {
       point.count += 1;
       purchasesByDay.set(date, point);
     }
+    const supplierTotals = new Map<number, { supplierId: number; supplierName: string; amount: number; purchaseCount: number }>();
+    for (const purchase of purchasesRows) {
+      const supplier = supplierTotals.get(purchase.supplier.id) ?? { supplierId: purchase.supplier.id, supplierName: purchase.supplier.name, amount: 0, purchaseCount: 0 };
+      supplier.amount += Number(purchase.totalAmount);
+      supplier.purchaseCount += 1;
+      supplierTotals.set(purchase.supplier.id, supplier);
+    }
     const staffByRole = new Map<string, number>();
     for (const member of staff) staffByRole.set(member.role.name, (staffByRole.get(member.role.name) ?? 0) + 1);
     const stockByProduct = new Map<string, number>();
@@ -461,6 +468,7 @@ export class ReportsService {
           grossProfitAfterReturns: point.soldUnits === point.costedUnits && point.returnedUnits === point.returnedCostedUnits ? Number((point.grossProfit - point.returnedMargin).toFixed(2)) : null,
         })),
         purchasesTrend: [...purchasesByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
+        topSuppliers: [...supplierTotals.values()].sort((a, b) => b.amount - a.amount).slice(0, 10),
         returnsTrend: returnsRows.map((item) => ({ date: item.createdAt.toISOString().slice(0, 10), amount: Number(item.totalAmount) })),
         topProducts: [...productTotals.values()].sort((a, b) => b.units - a.units).slice(0, 10),
         branchProfit: [...branchProfit.entries()].map(([branchId, point]) => ({
