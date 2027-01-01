@@ -267,7 +267,7 @@ export class NotificationsService {
       orderId: order.id,
       type: NOTIFICATION_TYPES.ORDER_CANCELLED,
       title: 'Order cancelled',
-      body: `Order ${order.orderNumber} was cancelled after the returned items were inspected.`,
+      body: `Order ${order.orderNumber} was cancelled.`,
       dedupeKey: this.buildDedupeKey('order', order.id, 'cancelled'),
     });
   }
