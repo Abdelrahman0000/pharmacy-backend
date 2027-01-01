@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -149,6 +150,30 @@ export class DeliveryController {
     @Req() req: { user: { userId: number } },
   ) {
     return this.deliveryService.findEligibleDrivers(req.user.userId, dto.branchId);
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_DELIVERY')
+  @Get('trips')
+  findTrips(
+    @Query('branchId') branchId: string | undefined,
+    @Req() req: { user: { userId: number } },
+  ) {
+    const parsedBranchId = branchId === undefined ? undefined : Number(branchId);
+    if (parsedBranchId !== undefined && (!Number.isInteger(parsedBranchId) || parsedBranchId <= 0)) {
+      throw new BadRequestException('branchId must be a positive integer');
+    }
+    return this.deliveryService.findTrips(req.user.userId, parsedBranchId);
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_DELIVERY')
+  @Get('trips/:id')
+  findTrip(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.deliveryService.findTrip(req.user.userId, id);
   }
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
