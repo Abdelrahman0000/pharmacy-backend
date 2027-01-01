@@ -212,21 +212,21 @@ export class ReportsService {
         _count: { _all: true },
         _sum: { totalAmount: true },
       }),
-      this.prisma.order.groupBy({
+      can('VIEW_ORDERS') ? this.prisma.order.groupBy({
         by: ['status'],
         where: orderWhere,
         _count: { _all: true },
         orderBy: { status: 'asc' },
-      }),
+      }) : Promise.resolve([]),
       this.prisma.sales.findMany({
         where: salesWhere,
         select: { id: true, userId: true, branchId: true, createdAt: true, totalAmount: true },
         orderBy: { createdAt: 'asc' },
       }),
-      this.prisma.order.findMany({
+      can('VIEW_ORDERS') ? this.prisma.order.findMany({
         where: orderWhere,
         select: { placedAt: true, status: true },
-      }),
+      }) : Promise.resolve([]),
       this.prisma.salesItem.findMany({
         where: { sales: salesWhere },
         select: {
@@ -294,7 +294,7 @@ export class ReportsService {
         where: { createdAt: { gte: from, lt: toExclusive }, ...(scopedBranchIds ? { sales: { branchId: { in: scopedBranchIds } } } : {}) },
         select: { createdAt: true, totalAmount: true },
       }),
-      this.prisma.order.groupBy({ by: ['service'], where: orderWhere, _count: { _all: true }, orderBy: { service: 'asc' } }),
+      can('VIEW_ORDERS') ? this.prisma.order.groupBy({ by: ['service'], where: orderWhere, _count: { _all: true }, orderBy: { service: 'asc' } }) : Promise.resolve([]),
       this.prisma.stockMovement.groupBy({
         by: ['type'],
         where: { createdAt: { gte: from, lt: toExclusive }, ...(scopedBranchIds ? { inventory: { branchId: { in: scopedBranchIds } } } : {}) },
@@ -410,7 +410,7 @@ export class ReportsService {
       supplierTotals.set(purchase.supplier.id, supplier);
     }
     const staffByRole = new Map<string, number>();
-    const staffByBranch = new Map<number, { branchId: number; branchName: string; count: number }>();
+    const staffByBranch = new Map<number, { branchId: number; branchName: string; count: number }>(activeBranches.map((branch) => [branch.id, { branchId: branch.id, branchName: branch.name, count: 0 }]));
     for (const member of staff) {
       staffByRole.set(member.role.name, (staffByRole.get(member.role.name) ?? 0) + 1);
       for (const assignment of member.branches) {
@@ -423,7 +423,7 @@ export class ReportsService {
     let totalUnits = 0;
     let reservedUnits = 0;
     let availableUnits = 0;
-    const stockByBranch = new Map<number, { branchId: number; totalUnits: number; reservedUnits: number; availableUnits: number }>();
+    const stockByBranch = new Map<number, { branchId: number; totalUnits: number; reservedUnits: number; availableUnits: number }>(activeBranches.map((branch) => [branch.id, { branchId: branch.id, totalUnits: 0, reservedUnits: 0, availableUnits: 0 }]));
     for (const row of inventoryRows) {
       const available = Math.max(0, row.quantity - row.reservedQuantity);
       const sellableAvailable = row.batch.expiryDate >= now ? available : 0;
@@ -463,7 +463,7 @@ export class ReportsService {
         grossProfit: profitComplete ? grossProfit.toFixed(2) : null,
         grossProfitAfterReturns: profitComplete ? (grossProfit - returnedMargin).toFixed(2) : null,
         costCoveragePercent: soldUnits === 0 ? 100 : Math.round((costedUnits / soldUnits) * 100),
-        orderCount: orderRows.length,
+        orderCount: can('VIEW_ORDERS') ? orderRows.length : null,
         activeStaff: can('MANAGE_EMPLOYEES') ? staff.length : null,
         activeBranches: can('MANAGE_BRANCHES') ? activeBranches.length : null,
         inactiveBranches: can('MANAGE_BRANCHES') ? branchStatusCounts.find((item) => !item.isActive)?._count._all ?? 0 : null,
@@ -500,9 +500,9 @@ export class ReportsService {
           branchName: names.get(branchId) ?? 'فرع غير معروف',
           grossProfit: point.soldUnits === point.costedUnits ? Number(point.grossProfit.toFixed(2)) : null,
         })),
-        ordersByService: ordersByService.map((item) => ({ service: item.service, count: item._count._all })),
+        ordersByService: can('VIEW_ORDERS') ? ordersByService.map((item) => ({ service: item.service, count: item._count._all })) : [],
         stockMovementsByType: can('VIEW_INVENTORY_MOVEMENTS') ? stockMovementsByType.map((item) => ({ type: item.type, count: item._count._all, quantity: item._sum.quantity ?? 0 })) : [],
-        ordersByStatus: ordersByStatus.map((item) => ({ status: item.status, count: item._count._all })),
+        ordersByStatus: can('VIEW_ORDERS') ? ordersByStatus.map((item) => ({ status: item.status, count: item._count._all })) : [],
         salesByBranch: [...salesByBranchMap.entries()].map(([branchId, point]) => ({ branchId, branchName: names.get(branchId) ?? 'فرع غير معروف', ...point })),
         staffByRole: can('MANAGE_EMPLOYEES') ? [...staffByRole.entries()].map(([role, count]) => ({ role, count })) : [],
         branchesByStatus: can('MANAGE_BRANCHES') ? branchStatusCounts.map((item) => ({ status: item.isActive ? 'ACTIVE' : 'INACTIVE', count: item._count._all })) : [],
