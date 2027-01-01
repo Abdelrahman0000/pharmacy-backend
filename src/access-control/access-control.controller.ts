@@ -39,6 +39,11 @@ export class AccessControlController {
     return this.service.updateRolePermissions(req.user.userId, id, body.permissionIds);
   }
 
+  @Get('job-titles/active')
+  getActiveJobTitlesForStaff(@Req() req: { user: { userId: number } }) {
+    return this.service.getActiveJobTitlesForStaff(req.user.userId);
+  }
+
   @Get('job-titles')
   getJobTitles(@Req() req: { user: { userId: number } }) {
     return this.service.getJobTitles(req.user.userId);
