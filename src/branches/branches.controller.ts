@@ -9,6 +9,7 @@ import {
   Delete,
   BadRequestException,
   Patch,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { BranchesService } from './branches.service.js';
@@ -39,6 +40,27 @@ export class BranchesController {
   async create(@Body() createBranchDto: CreateBranchDto) {
     return this.branchesService.create(createBranchDto);
   }
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
+  @Get(':id/schedule')
+  getSchedule(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.branchesService.getSchedule(id, req.user.userId);
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_BRANCHES')
+  @Put(':id/schedule')
+  replaceSchedule(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() entries: unknown,
+    @Req() req: { user: { userId: number } },
+  ) {
+    return this.branchesService.replaceSchedule(id, req.user.userId, entries);
+  }
+
   @Get(':id')
   async findOne(@Param('id', ParseIntPipe) id: number) {
     return this.branchesService.findOne(id);
