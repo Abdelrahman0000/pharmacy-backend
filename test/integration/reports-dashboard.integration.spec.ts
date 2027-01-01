@@ -26,6 +26,9 @@ describe('ReportsService.dashboard', () => {
 
     const from = dateOnly(-2);
     const to = dateOnly(0);
+    const middleDate = new Date(from + 'T00:00:00.000Z');
+    middleDate.setUTCDate(middleDate.getUTCDate() + 1);
+    const middle = middleDate.toISOString().slice(0, 10);
     const result = await reports.dashboard(owner.id, { from, to });
 
     expect(result.from).toBe(from);
@@ -35,7 +38,7 @@ describe('ReportsService.dashboard', () => {
     expect(result.charts.salesTrend).toHaveLength(3);
     expect(result.charts.salesTrend).toEqual([
       { date: from, sales: 0, orders: 0, units: 0, returns: 0 },
-      { date: dateOnly(-1), sales: 0, orders: 0, units: 0, returns: 0 },
+      { date: middle, sales: 0, orders: 0, units: 0, returns: 0 },
       { date: to, sales: 0, orders: 0, units: 0, returns: 0 },
     ]);
     expect(result.charts.staffByBranch).toEqual([]);
