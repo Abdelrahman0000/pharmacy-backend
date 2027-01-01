@@ -231,8 +231,11 @@ export class AuthService {
     if (user.isActive === false) {
       throw new BadRequestException('Account is deactivated');
     }
-    const { password, ...userWithoutPassword } = user;
-    const accessToken = await this.jwt.signAsync({ sub: user.id });
+    const { password, sessionVersion, ...userWithoutPassword } = user;
+    const accessToken = await this.jwt.signAsync({
+      sub: user.id,
+      sessionVersion,
+    });
 
     return {
       user: userWithoutPassword,
@@ -293,7 +296,10 @@ export class AuthService {
 
       const user = await tx.user.update({
         where: { id: existingToken.userId },
-        data: { password: hashedPassword },
+        data: {
+          password: hashedPassword,
+          sessionVersion: { increment: 1 },
+        },
         select: {
           id: true,
           name: true,
