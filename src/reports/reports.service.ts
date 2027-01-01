@@ -261,7 +261,7 @@ export class ReportsService {
       this.prisma.branch.groupBy({ by: ['isActive'], where: scopedBranchIds ? { id: { in: scopedBranchIds } } : {}, _count: { _all: true }, orderBy: { isActive: 'desc' } }),
       this.prisma.inventory.findMany({
         where: { ...(scopedBranchIds ? { branchId: { in: scopedBranchIds } } : {}), branch: { isActive: true } },
-        select: { branchId: true, quantity: true, reservedQuantity: true, batch: { select: { productId: true } } },
+        select: { branchId: true, quantity: true, reservedQuantity: true, batch: { select: { productId: true, expiryDate: true } } },
       }),
       this.prisma.branchProduct.findMany({
         where: { isAvailable: true, branch: { isActive: true, ...(scopedBranchIds ? { id: { in: scopedBranchIds } } : {}) } },
