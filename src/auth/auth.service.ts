@@ -7,7 +7,9 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import * as argon2 from 'argon2';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { ConfigService } from '@nestjs/config';
+import { BootstrapOwnerDto } from './dto/bootstrap-owner.dto.js';
 import { EmailService } from '../email/email.service.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -23,6 +25,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly passwordService: PasswordService,
+    private readonly configService: ConfigService,
   ) {}
 
   async getSession(userId: number) {
@@ -107,6 +110,72 @@ export class AuthService {
           })),
       jobTitle: user.jobTitles[0]?.jobTitle ?? null,
     };
+  }
+
+
+  async bootstrapOwner(data: BootstrapOwnerDto) {
+    const configuredSecret = this.configService.get<string>('BOOTSTRAP_OWNER_SECRET');
+    if (!configuredSecret || configuredSecret.length < 32) {
+      throw new UnauthorizedException('Owner bootstrap is not configured');
+    }
+
+    const suppliedSecret = Buffer.from(data.secret);
+    const expectedSecret = Buffer.from(configuredSecret);
+    if (
+      suppliedSecret.length !== expectedSecret.length ||
+      !timingSafeEqual(suppliedSecret, expectedSecret)
+    ) {
+      throw new UnauthorizedException('Invalid bootstrap credentials');
+    }
+
+    const email = data.email.trim().toLowerCase();
+    const hashedPassword = await argon2.hash(data.password);
+
+    const owner = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(918273645)`;
+
+      const existingOwner = await tx.user.findFirst({
+        where: { role: { name: 'COMPANY_OWNER' } },
+        select: { id: true },
+      });
+      if (existingOwner) {
+        throw new ConflictException('The company owner has already been initialized');
+      }
+
+      const role = await tx.role.findUnique({
+        where: { name: 'COMPANY_OWNER' },
+        select: { id: true },
+      });
+      if (!role) {
+        throw new ConflictException('Role seed must run before owner bootstrap');
+      }
+
+      return tx.user.create({
+        data: {
+          name: data.name.trim(),
+          email,
+          phone: data.phone.trim(),
+          password: hashedPassword,
+          isActive: true,
+          isEmailVerified: true,
+          roleId: role.id,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          sessionVersion: true,
+        },
+      });
+    });
+
+    const accessToken = await this.jwt.signAsync({
+      sub: owner.id,
+      sessionVersion: owner.sessionVersion,
+    });
+    const { sessionVersion, ...user } = owner;
+    return { user, accessToken };
   }
 
   async register(data: RegisterDto) {
