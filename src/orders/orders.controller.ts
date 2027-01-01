@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
@@ -13,6 +14,7 @@ import { Request } from 'express';
 import { OrdersService } from './orders.service.js';
 import { FindOrdersDto } from './dto/find-orders.dto.js';
 import { FindMyOrdersDto } from './dto/find-my-orders.dto.js';
+import { CancelOrderDto } from './dto/cancel-order.dto.js';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
@@ -55,6 +57,28 @@ export class OrdersController {
     @Param('id', ParseIntPipe) id: number,
   ) {
     return this.ordersService.findOne(req.user.userId, id);
+  }
+
+  @Patch('mine/:id/cancel')
+  cancelMine(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.ordersService.cancelMine(req.user.userId, id);
+  }
+
+  @Patch(':id/cancel')
+  @Permissions('MANAGE_ORDERS')
+  cancelByStaff(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CancelOrderDto,
+  ) {
+    return this.ordersService.cancelByStaff(
+      req.user.userId,
+      id,
+      dto.reason,
+    );
   }
 
   @Patch(':id/prepare')
