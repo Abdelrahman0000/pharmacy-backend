@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 
 import { ROLE_NAMES } from '../auth/role-names.js';
-import { ChatService } from '../chat/chat.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -79,7 +78,6 @@ export class BranchManagersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
-    private readonly chat: ChatService,
   ) {}
 
   private assertBranchManagerManagementRole(actor: StaffActor): void {
@@ -150,9 +148,6 @@ export class BranchManagersService {
   async appoint(userId: number, dto: CreateBranchManagerDto) {
     const actor = await this.assertCanManage(userId);
 
-    let shouldRevokeChatAccess = false;
-    let revokedUserId: number | null = null;
-    let affectedConversationIds: number[] = [];
     const result = await this.prisma.$transaction(async (tx) => {
       const target = await lockAndLoadAssignableUser(tx, dto.email, actor.id);
       const { actor: lockedActor, branches } = await lockStaffActor(
@@ -197,19 +192,6 @@ export class BranchManagersService {
         );
       }
 
-      const previousEmployeeBranches = target.role.name === ROLE_NAMES.EMPLOYEE
-        ? target.branches.map((branch) => branch.branchId).filter((branchId) => branchId !== dto.branchId)
-        : [];
-      if (previousEmployeeBranches.length > 0) {
-        affectedConversationIds = await this.chat.unassignForEmployee(
-          tx,
-          target.id,
-          previousEmployeeBranches,
-          'EMPLOYEE_MOVED',
-        );
-        shouldRevokeChatAccess = true;
-        revokedUserId = target.id;
-      }
 
       const now = new Date();
 
@@ -263,9 +245,6 @@ export class BranchManagersService {
 
       return toStaffView(saved);
     });
-    if (shouldRevokeChatAccess && revokedUserId !== null) {
-      await this.chat.revokeStaffAccess(revokedUserId, affectedConversationIds);
-    }
     return result;
   }
 
@@ -318,8 +297,6 @@ export class BranchManagersService {
       );
     }
 
-    let shouldRevokeChatAccess = false;
-    let affectedConversationIds: number[] = [];
     const result = await this.prisma.$transaction(async (tx) => {
       const { actor: lockedActor, branches } = await lockStaffActor(
         tx,
@@ -376,15 +353,6 @@ export class BranchManagersService {
 
       if (dto.branchId !== undefined && dto.branchId !== activeBranch?.branchId) {
         const branch = requireActiveBranch(branches, dto.branchId);
-        if (activeBranch) {
-          affectedConversationIds = await this.chat.unassignForEmployee(
-            tx,
-            id,
-            [activeBranch.branchId],
-            'EMPLOYEE_MOVED',
-          );
-          shouldRevokeChatAccess = true;
-        }
         const existingManager = await findActiveManagerOnBranch(
           tx,
           branch.id,
@@ -472,9 +440,6 @@ export class BranchManagersService {
 
       return toStaffView(saved);
     });
-    if (shouldRevokeChatAccess) {
-      await this.chat.revokeStaffAccess(id, affectedConversationIds);
-    }
     return result;
   }
 
@@ -485,7 +450,6 @@ export class BranchManagersService {
       throw new ForbiddenException('You cannot deactivate your own account');
     }
 
-    let affectedConversationIds: number[] = [];
     const result = await this.prisma.$transaction(async (tx) => {
       const { actor: lockedActor } = await lockStaffActor(tx, actor.id, [id]);
 
@@ -507,12 +471,6 @@ export class BranchManagersService {
       const activeBranch = target.branches[0] ?? null;
       if (activeBranch) this.assertBranchScope(lockedActor, activeBranch.branchId);
       const now = new Date();
-      affectedConversationIds = await this.chat.unassignForEmployee(
-        tx,
-        id,
-        target.branches.map((branch) => branch.branchId),
-        'EMPLOYEE_DEACTIVATED',
-      );
 
       await tx.user.update({ where: { id }, data: { isActive: false } });
 
@@ -542,7 +500,6 @@ export class BranchManagersService {
 
       return toStaffView(saved);
     });
-    await this.chat.revokeStaffAccess(id, affectedConversationIds, true);
     return result;
   }
 }

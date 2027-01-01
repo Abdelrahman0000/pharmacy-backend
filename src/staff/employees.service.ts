@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 
 import { ROLE_NAMES } from '../auth/role-names.js';
-import { ChatService } from '../chat/chat.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -79,7 +78,6 @@ export class EmployeesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
-    private readonly chat: ChatService,
   ) {}
 
   private assertEmployeeManagementRole(actor: StaffActor): void {
@@ -312,8 +310,6 @@ export class EmployeesService {
       );
     }
 
-    let shouldRevokeChatAccess = false;
-    let affectedConversationIds: number[] = [];
     const result = await this.prisma.$transaction(async (tx) => {
       const { actor: lockedActor, branches } = await lockStaffActor(
         tx,
@@ -381,15 +377,6 @@ export class EmployeesService {
         this.assertBranchScope(lockedActor, dto.branchId);
 
         const branch = requireActiveBranch(branches, dto.branchId);
-        if (currentBranch) {
-          affectedConversationIds = await this.chat.unassignForEmployee(
-            tx,
-            id,
-            [currentBranch.branchId],
-            'EMPLOYEE_MOVED',
-          );
-          shouldRevokeChatAccess = true;
-        }
         const now = new Date();
 
         await tx.userBranch.updateMany({
@@ -522,9 +509,6 @@ export class EmployeesService {
 
       return toStaffView(saved);
     });
-    if (shouldRevokeChatAccess) {
-      await this.chat.revokeStaffAccess(id, affectedConversationIds);
-    }
     return result;
   }
 
@@ -537,7 +521,6 @@ export class EmployeesService {
       );
     }
 
-    let affectedConversationIds: number[] = [];
     const result = await this.prisma.$transaction(async (tx) => {
       const { actor: lockedActor } = await lockStaffActor(tx, actor.id, [id]);
 
@@ -569,12 +552,6 @@ export class EmployeesService {
       }
 
       const now = new Date();
-      affectedConversationIds = await this.chat.unassignForEmployee(
-        tx,
-        id,
-        target.branches.map((branch) => branch.branchId),
-        'EMPLOYEE_DEACTIVATED',
-      );
 
       await tx.user.update({ where: { id }, data: { isActive: false } });
 
@@ -604,7 +581,6 @@ export class EmployeesService {
 
       return toStaffView(saved);
     });
-    await this.chat.revokeStaffAccess(id, affectedConversationIds, true);
     return result;
   }
 }

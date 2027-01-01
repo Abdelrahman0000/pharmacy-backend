@@ -22,7 +22,6 @@ import { CheckoutModule } from './checkout/checkout.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { StaffModule } from './staff/staff.module.js';
-import { ChatModule } from './chat/chat.module.js';
 import { AccessControlModule } from './access-control/access-control.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 
@@ -51,7 +50,6 @@ import { ReportsModule } from './reports/reports.module.js';
     OrdersModule,
     NotificationsModule,
     StaffModule,
-    ChatModule,
     AccessControlModule,
     ReportsModule,
   ],

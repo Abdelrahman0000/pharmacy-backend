@@ -10,11 +10,9 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { PermissionsGuard } from './guards/permissions.guard.js';
 import { RateLimitService } from './rate-limit/rate-limit.service.js';
-import { ChatAuthModule } from '../chat/chat-auth.module.js';
 @Module({
   imports: [
     PrismaModule,
-    ChatAuthModule,
     EmailModule,
     PasswordModule,
     JwtModule.registerAsync({
