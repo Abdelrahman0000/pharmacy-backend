@@ -1,5 +1,7 @@
 import {
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -26,7 +28,7 @@ export class BranchesService {
     }
 
     if (actor.role.name !== 'COMPANY_OWNER' && !actor.branches.some((item) => item.branchId === branchId)) {
-      throw new ConflictException('You are not allowed to manage this branch schedule');
+      throw new ForbiddenException('You are not allowed to manage this branch schedule');
     }
 
     await this.findOneIncludingInactive(branchId);
@@ -44,12 +46,12 @@ export class BranchesService {
     await this.assertScheduleAccess(branchId, userId);
 
     if (!Array.isArray(entries)) {
-      throw new ConflictException('Schedule must be an array');
+      throw new BadRequestException('Schedule must be an array');
     }
 
     const normalized = entries.map((entry) => {
       if (!entry || typeof entry !== 'object') {
-        throw new ConflictException('Invalid schedule entry');
+        throw new BadRequestException('Invalid schedule entry');
       }
 
       const value = entry as Record<string, unknown>;
@@ -60,19 +62,19 @@ export class BranchesService {
       const closesAtMinutes = value.closesAtMinutes;
 
       if ((dayOfWeek === undefined) === (date === undefined)) {
-        throw new ConflictException('Each schedule entry must target either a weekday or a date');
+        throw new BadRequestException('Each schedule entry must target either a weekday or a date');
       }
 
       if (dayOfWeek !== undefined && (!Number.isInteger(dayOfWeek) || Number(dayOfWeek) < 0 || Number(dayOfWeek) > 6)) {
-        throw new ConflictException('dayOfWeek must be between 0 and 6');
+        throw new BadRequestException('dayOfWeek must be between 0 and 6');
       }
 
       if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)))) {
-        throw new ConflictException('date must use YYYY-MM-DD');
+        throw new BadRequestException('date must use YYYY-MM-DD');
       }
 
       if (typeof value.isClosed !== 'boolean') {
-        throw new ConflictException('isClosed must be a boolean');
+        throw new BadRequestException('isClosed must be a boolean');
       }
 
       if (!isClosed && (
@@ -84,7 +86,7 @@ export class BranchesService {
         Number(closesAtMinutes) > 1440 ||
         Number(closesAtMinutes) <= Number(opensAtMinutes)
       )) {
-        throw new ConflictException('Open schedules require valid opening and closing minutes');
+        throw new BadRequestException('Open schedules require valid opening and closing minutes');
       }
 
       return {
@@ -100,7 +102,7 @@ export class BranchesService {
 
     const keys = normalized.map((item) => item.date ? 'date:' + item.date.toISOString() : 'day:' + item.dayOfWeek);
     if (new Set(keys).size !== keys.length) {
-      throw new ConflictException('Duplicate schedule entries are not allowed');
+      throw new BadRequestException('Duplicate schedule entries are not allowed');
     }
 
     return this.prisma.$transaction(async (tx) => {
