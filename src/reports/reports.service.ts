@@ -254,9 +254,9 @@ export class ReportsService {
       }),
       this.prisma.user.findMany({
         where: staffWhere,
-        select: { role: { select: { name: true } } },
+        select: { role: { select: { name: true } }, branches: { where: { endedAt: null, branch: { isActive: true } }, select: { branchId: true, branch: { select: { name: true } } } } },
       }),
-      this.prisma.branch.count({ where: { isActive: true, ...(scopedBranchIds ? { id: { in: scopedBranchIds } } : {}) } }),
+      this.prisma.branch.findMany({ where: { isActive: true, ...(scopedBranchIds ? { id: { in: scopedBranchIds } } : {}) }, select: { id: true, name: true } }),
       this.prisma.inventory.findMany({
         where: { ...(scopedBranchIds ? { branchId: { in: scopedBranchIds } } : {}), branch: { isActive: true } },
         select: { branchId: true, quantity: true, reservedQuantity: true, batch: { select: { productId: true } } },
@@ -404,14 +404,28 @@ export class ReportsService {
       supplierTotals.set(purchase.supplier.id, supplier);
     }
     const staffByRole = new Map<string, number>();
-    for (const member of staff) staffByRole.set(member.role.name, (staffByRole.get(member.role.name) ?? 0) + 1);
+    const staffByBranch = new Map<number, { branchId: number; branchName: string; count: number }>();
+    for (const member of staff) {
+      staffByRole.set(member.role.name, (staffByRole.get(member.role.name) ?? 0) + 1);
+      for (const assignment of member.branches) {
+        const current = staffByBranch.get(assignment.branchId) ?? { branchId: assignment.branchId, branchName: assignment.branch.name, count: 0 };
+        current.count += 1;
+        staffByBranch.set(assignment.branchId, current);
+      }
+    }
     const stockByProduct = new Map<string, number>();
     let totalUnits = 0;
     let reservedUnits = 0;
+    const stockByBranch = new Map<number, { branchId: number; totalUnits: number; reservedUnits: number; availableUnits: number }>();
     for (const row of inventoryRows) {
       const available = Math.max(0, row.quantity - row.reservedQuantity);
       totalUnits += row.quantity;
       reservedUnits += row.reservedQuantity;
+      const branchStock = stockByBranch.get(row.branchId) ?? { branchId: row.branchId, totalUnits: 0, reservedUnits: 0, availableUnits: 0 };
+      branchStock.totalUnits += row.quantity;
+      branchStock.reservedUnits += row.reservedQuantity;
+      branchStock.availableUnits += available;
+      stockByBranch.set(row.branchId, branchStock);
       const key = `${row.branchId}:${row.batch.productId}`;
       stockByProduct.set(key, (stockByProduct.get(key) ?? 0) + available);
     }
@@ -423,11 +437,7 @@ export class ReportsService {
       point.salesTotal += Number(sale.totalAmount);
       salesByBranchMap.set(sale.branchId, point);
     }
-    const branchNames = await this.prisma.branch.findMany({
-      where: { id: { in: [...salesByBranchMap.keys()] } },
-      select: { id: true, name: true },
-    });
-    const names = new Map(branchNames.map((branch) => [branch.id, branch.name]));
+    const names = new Map(activeBranches.map((branch) => [branch.id, branch.name]));
     return {
       from: from.toISOString().slice(0, 10),
       to: to.toISOString().slice(0, 10),
@@ -445,7 +455,7 @@ export class ReportsService {
         costCoveragePercent: soldUnits === 0 ? 100 : Math.round((costedUnits / soldUnits) * 100),
         orderCount: orderRows.length,
         activeStaff: can('MANAGE_EMPLOYEES') ? staff.length : null,
-        activeBranches: can('MANAGE_BRANCHES') ? activeBranches : null,
+        activeBranches: can('MANAGE_BRANCHES') ? activeBranches.length : null,
         activeSuppliers: can('VIEW_PURCHASES') ? activeSuppliers : null,
         newCustomers,
         uniqueCustomers: can('VIEW_USERS') ? uniqueCustomers : null,
@@ -468,7 +478,7 @@ export class ReportsService {
           grossProfitAfterReturns: point.soldUnits === point.costedUnits && point.returnedUnits === point.returnedCostedUnits ? Number((point.grossProfit - point.returnedMargin).toFixed(2)) : null,
         })),
         purchasesTrend: [...purchasesByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
-        topSuppliers: [...supplierTotals.values()].sort((a, b) => b.amount - a.amount).slice(0, 10),
+        topSuppliers: can('VIEW_PURCHASES') ? [...supplierTotals.values()].sort((a, b) => b.amount - a.amount).slice(0, 10) : [],
         returnsTrend: returnsRows.map((item) => ({ date: item.createdAt.toISOString().slice(0, 10), amount: Number(item.totalAmount) })),
         topProducts: [...productTotals.values()].sort((a, b) => b.units - a.units).slice(0, 10),
         branchProfit: [...branchProfit.entries()].map(([branchId, point]) => ({
@@ -481,6 +491,8 @@ export class ReportsService {
         ordersByStatus: ordersByStatus.map((item) => ({ status: item.status, count: item._count._all })),
         salesByBranch: [...salesByBranchMap.entries()].map(([branchId, point]) => ({ branchId, branchName: names.get(branchId) ?? 'فرع غير معروف', ...point })),
         staffByRole: can('MANAGE_EMPLOYEES') ? [...staffByRole.entries()].map(([role, count]) => ({ role, count })) : [],
+        staffByBranch: can('MANAGE_EMPLOYEES') ? [...staffByBranch.values()] : [],
+        stockByBranch: can('VIEW_BATCHES') ? [...stockByBranch.values()].map((item) => ({ ...item, branchName: names.get(item.branchId) ?? 'فرع غير معروف' })) : [],
         tripsByStatus: can('MANAGE_DELIVERY') ? tripsByStatus.map((item) => ({ status: item.status, count: item._count._all })) : [],
       },
     };
