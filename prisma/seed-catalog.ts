@@ -101,8 +101,19 @@ async function main() {
     ).map((product) => product.barcode),
   );
 
+  const productIdentity = (product: { activeIngredient: string; strength: string; dosageForm: string; manufacturer: string }) =>
+    [product.activeIngredient, product.strength, product.dosageForm, product.manufacturer]
+      .map((value) => value.trim().toLocaleLowerCase())
+      .join('|');
+  const existingIdentities = new Set(
+    (await prisma.product.findMany({
+      select: { activeIngredient: true, strength: true, dosageForm: true, manufacturer: true },
+    })).map(productIdentity),
+  );
+
   const missing = NEW_PRODUCTS.map((item, index) => ({ item, index })).filter(
-    ({ index }) => !knownBarcodes.has(barcodeFor(index)),
+    ({ item, index }) =>
+      !knownBarcodes.has(barcodeFor(index)) && !existingIdentities.has(productIdentity(item)),
   );
 
   if (missing.length > 0) {
