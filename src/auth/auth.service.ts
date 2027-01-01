@@ -165,17 +165,12 @@ export class AuthService {
           name: true,
           email: true,
           phone: true,
-          sessionVersion: true,
         },
       });
     });
 
-    const accessToken = await this.jwt.signAsync({
-      sub: owner.id,
-      sessionVersion: owner.sessionVersion,
-    });
-    const { sessionVersion, ...user } = owner;
-    return { user, accessToken };
+    const accessToken = await this.jwt.signAsync({ sub: owner.id });
+    return { user: owner, accessToken };
   }
 
   async register(data: RegisterDto) {
