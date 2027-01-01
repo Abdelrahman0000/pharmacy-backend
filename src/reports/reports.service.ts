@@ -191,7 +191,6 @@ export class ReportsService {
       expiringBatches,
       purchases,
       activeSuppliers,
-      newCustomers,
       tripsByStatus,
     ] = await Promise.all([
       this.prisma.sales.aggregate({
@@ -275,7 +274,6 @@ export class ReportsService {
         _sum: { totalAmount: true },
       }),
       this.prisma.supplier.count({ where: { isActive: true } }),
-      Promise.resolve(0),
       this.prisma.deliveryTrip.groupBy({
         by: ['status'],
         where: { createdAt: { gte: from, lt: toExclusive }, ...(scopedBranchIds ? { branchId: { in: scopedBranchIds } } : {}) },
