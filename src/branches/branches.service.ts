@@ -24,7 +24,7 @@ export class BranchesService {
     });
 
     if (!actor || !actor.isActive || !actor.role.isActive) {
-      throw new ConflictException('User is inactive or unavailable');
+      throw new ForbiddenException('User is inactive or unavailable');
     }
 
     if (actor.role.name !== 'COMPANY_OWNER' && !actor.branches.some((item) => item.branchId === branchId)) {
@@ -69,8 +69,8 @@ export class BranchesService {
         throw new BadRequestException('dayOfWeek must be between 0 and 6');
       }
 
-      if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)))) {
-        throw new BadRequestException('date must use YYYY-MM-DD');
+      if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date + 'T00:00:00.000Z').toISOString().slice(0, 10) !== date)) {
+        throw new BadRequestException('date must use a valid YYYY-MM-DD value');
       }
 
       if (typeof value.isClosed !== 'boolean') {
