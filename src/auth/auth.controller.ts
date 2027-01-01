@@ -8,6 +8,7 @@ import { VerifyEmailDto } from './dto/verify-email.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordEmailDto } from './dto/forgot-password-email.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { BootstrapOwnerDto } from './dto/bootstrap-owner.dto.js';
 import { AUTH_RATE_LIMITS } from './rate-limit/rate-limit.rules.js';
 import { RateLimitService, clientIp } from './rate-limit/rate-limit.service.js';
 
@@ -22,6 +23,14 @@ export class AuthController {
   @Get('session')
   async getSession(@Req() request: Request & { user: { userId: number } }) {
     return this.authService.getSession(request.user.userId);
+  }
+
+  @Post('bootstrap-owner')
+  async bootstrapOwner(@Body() data: BootstrapOwnerDto, @Req() request: Request) {
+    await this.rateLimit.enforce(AUTH_RATE_LIMITS.registerByIp, [
+      clientIp(request),
+    ]);
+    return this.authService.bootstrapOwner(data);
   }
 
   @Post('register')

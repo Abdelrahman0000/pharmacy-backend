@@ -384,3 +384,10 @@ being sent. No test performs a network call.
 | 7 | AI features | Planned |
 | 8 | Delivery | Planned |
 | 9 | Deeper multi-branch operations | Planned |
+
+
+## First company owner bootstrap
+
+The normal public registration endpoint always creates a `CUSTOMER`. To initialize the first company owner, configure `BOOTSTRAP_OWNER_SECRET` as a random secret of at least 32 characters in the backend environment, deploy the backend, then call `POST /auth/bootstrap-owner` once with `secret`, `name`, `email`, `phone`, and a password of at least 12 characters. The endpoint is IP-rate-limited, compares the secret in constant time, serializes concurrent attempts with a PostgreSQL advisory lock, and refuses to run once a `COMPANY_OWNER` exists. It marks the initial owner's email as verified because this is a controlled deployment bootstrap, not public registration.
+
+Keep the secret out of source control and request logs. Remove `BOOTSTRAP_OWNER_SECRET` from the hosting environment immediately after the first owner is created. The endpoint remains protected by the existing-owner check even if the variable is accidentally left configured. Run the role/permission seed before calling the endpoint; never run a production seed just to create the owner.
