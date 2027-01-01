@@ -153,6 +153,20 @@ export class DeliveryController {
 
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions('MANAGE_DELIVERY')
+  @Get('trips')
+  findTrips(
+    @Query('branchId') branchId: string | undefined,
+    @Req() req: { user: { userId: number } },
+  ) {
+    const parsedBranchId = branchId === undefined ? undefined : Number(branchId);
+    if (parsedBranchId !== undefined && (!Number.isInteger(parsedBranchId) || parsedBranchId <= 0)) {
+      throw new BadRequestException('branchId must be a positive integer');
+    }
+    return this.deliveryService.findTrips(req.user.userId, parsedBranchId);
+  }
+
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions('MANAGE_DELIVERY')
   @Post('trips')
   createTrip(
     @Body() dto: CreateDeliveryTripDto,
