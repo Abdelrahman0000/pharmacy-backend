@@ -11,6 +11,110 @@ import { UpdateBranchDto } from './dto/update-branch.dto.js';
 export class BranchesService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async assertScheduleAccess(branchId: number, userId: number) {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        isActive: true,
+        role: { select: { name: true, isActive: true } },
+        branches: { where: { endedAt: null }, select: { branchId: true } },
+      },
+    });
+
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ConflictException('User is inactive or unavailable');
+    }
+
+    if (actor.role.name !== 'COMPANY_OWNER' && !actor.branches.some((item) => item.branchId === branchId)) {
+      throw new ConflictException('You are not allowed to manage this branch schedule');
+    }
+
+    await this.findOneIncludingInactive(branchId);
+  }
+
+  async getSchedule(branchId: number, userId: number) {
+    await this.assertScheduleAccess(branchId, userId);
+    return this.prisma.branchSchedule.findMany({
+      where: { branchId },
+      orderBy: [{ date: 'asc' }, { dayOfWeek: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  async replaceSchedule(branchId: number, userId: number, entries: unknown) {
+    await this.assertScheduleAccess(branchId, userId);
+
+    if (!Array.isArray(entries)) {
+      throw new ConflictException('Schedule must be an array');
+    }
+
+    const normalized = entries.map((entry) => {
+      if (!entry || typeof entry !== 'object') {
+        throw new ConflictException('Invalid schedule entry');
+      }
+
+      const value = entry as Record<string, unknown>;
+      const dayOfWeek = value.dayOfWeek;
+      const date = value.date;
+      const isClosed = value.isClosed === true;
+      const opensAtMinutes = value.opensAtMinutes;
+      const closesAtMinutes = value.closesAtMinutes;
+
+      if ((dayOfWeek === undefined) === (date === undefined)) {
+        throw new ConflictException('Each schedule entry must target either a weekday or a date');
+      }
+
+      if (dayOfWeek !== undefined && (!Number.isInteger(dayOfWeek) || Number(dayOfWeek) < 0 || Number(dayOfWeek) > 6)) {
+        throw new ConflictException('dayOfWeek must be between 0 and 6');
+      }
+
+      if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)))) {
+        throw new ConflictException('date must use YYYY-MM-DD');
+      }
+
+      if (typeof value.isClosed !== 'boolean') {
+        throw new ConflictException('isClosed must be a boolean');
+      }
+
+      if (!isClosed && (
+        !Number.isInteger(opensAtMinutes) ||
+        !Number.isInteger(closesAtMinutes) ||
+        Number(opensAtMinutes) < 0 ||
+        Number(opensAtMinutes) > 1439 ||
+        Number(closesAtMinutes) < 1 ||
+        Number(closesAtMinutes) > 1440 ||
+        Number(closesAtMinutes) <= Number(opensAtMinutes)
+      )) {
+        throw new ConflictException('Open schedules require valid opening and closing minutes');
+      }
+
+      return {
+        branchId,
+        dayOfWeek: dayOfWeek === undefined ? null : Number(dayOfWeek),
+        date: date === undefined ? null : new Date(String(date) + 'T00:00:00.000Z'),
+        opensAtMinutes: isClosed ? null : Number(opensAtMinutes),
+        closesAtMinutes: isClosed ? null : Number(closesAtMinutes),
+        isClosed,
+        note: typeof value.note === 'string' ? value.note.trim() || null : null,
+      };
+    });
+
+    const keys = normalized.map((item) => item.date ? 'date:' + item.date.toISOString() : 'day:' + item.dayOfWeek);
+    if (new Set(keys).size !== keys.length) {
+      throw new ConflictException('Duplicate schedule entries are not allowed');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.branchSchedule.deleteMany({ where: { branchId } });
+      if (normalized.length > 0) {
+        await tx.branchSchedule.createMany({ data: normalized });
+      }
+      return tx.branchSchedule.findMany({
+        where: { branchId },
+        orderBy: [{ date: 'asc' }, { dayOfWeek: 'asc' }, { id: 'asc' }],
+      });
+    });
+  }
+
   async findAllActive() {
     return this.prisma.branch.findMany({
       where: { isActive: true },
