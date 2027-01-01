@@ -23,7 +23,7 @@ export class ReportsService {
       where: { id: userId },
       select: {
         isActive: true,
-        role: { select: { name: true, isActive: true, permissions: { where: { permission: { isActive: true } }, select: { permission: { select: { code: true } } } } } },
+        role: { select: { name: true, isActive: true } },
         branches: { where: { endedAt: null, branch: { isActive: true } }, select: { branchId: true } },
       },
     });
@@ -33,8 +33,6 @@ export class ReportsService {
     }
 
     const branchIds = actor.branches.map((item) => item.branchId);
-    const permissionCodes = new Set(actor.role.permissions.map((item) => item.permission.code));
-    const can = (permission: string) => actor.role.name === 'COMPANY_OWNER' || permissionCodes.has(permission);
     if (query.branchId !== undefined && (!Number.isInteger(query.branchId) || query.branchId <= 0)) {
       throw new BadRequestException('branchId must be a positive integer');
     }
@@ -134,6 +132,8 @@ export class ReportsService {
       throw new ForbiddenException('User is inactive or unavailable');
     }
     const branchIds = actor.branches.map((item) => item.branchId);
+    const permissionCodes = new Set(actor.role.permissions.map((item) => item.permission.code));
+    const can = (permission: string) => actor.role.name === 'COMPANY_OWNER' || permissionCodes.has(permission);
     if (query.branchId !== undefined && (!Number.isInteger(query.branchId) || query.branchId <= 0)) {
       throw new BadRequestException('branchId must be a positive integer');
     }
