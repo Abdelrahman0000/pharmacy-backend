@@ -192,6 +192,10 @@ export class ReportsService {
       purchases,
       activeSuppliers,
       tripsByStatus,
+      purchasesRows,
+      returnsRows,
+      ordersByService,
+      stockMovementsByType,
     ] = await Promise.all([
       this.prisma.sales.aggregate({
         where: salesWhere,
@@ -225,8 +229,10 @@ export class ReportsService {
       this.prisma.salesItem.findMany({
         where: { sales: salesWhere },
         select: {
+          product: { select: { id: true, name: true } },
           quantity: true,
           unitPrice: true,
+          sales: { select: { branchId: true, createdAt: true } },
           batch: { select: { purchaseItems: { where: { purchase: { status: 'APPROVED' } }, select: { quantity: true, unitCost: true } } } },
         },
       }),
@@ -240,6 +246,7 @@ export class ReportsService {
         select: {
           quantity: true,
           unitPrice: true,
+          salesReturn: { select: { createdAt: true } },
           salesItem: {
             select: { batch: { select: { purchaseItems: { where: { purchase: { status: 'APPROVED' } }, select: { quantity: true, unitCost: true } } } } },
           },
@@ -280,6 +287,19 @@ export class ReportsService {
         _count: { _all: true },
         orderBy: { status: 'asc' },
       }),
+      this.prisma.purchase.findMany({ where: purchaseWhere, select: { createdAt: true, totalAmount: true } }),
+      this.prisma.salesReturn.findMany({
+        where: { createdAt: { gte: from, lt: toExclusive }, ...(scopedBranchIds ? { sales: { branchId: { in: scopedBranchIds } } } : {}) },
+        select: { createdAt: true, totalAmount: true },
+      }),
+      this.prisma.order.groupBy({ by: ['service'], where: orderWhere, _count: { _all: true }, orderBy: { service: 'asc' } }),
+      this.prisma.stockMovement.groupBy({
+        by: ['type'],
+        where: { createdAt: { gte: from, lt: toExclusive }, ...(scopedBranchIds ? { inventory: { branchId: { in: scopedBranchIds } } } : {}) },
+        _count: { _all: true },
+        _sum: { quantity: true },
+        orderBy: { type: 'asc' },
+      }),
     ]);
 
     const newCustomers = can('VIEW_USERS') ? await this.prisma.user.count({ where: { id: { in: [...new Set(salesRows.map((sale) => sale.userId).filter((id): id is number => id !== null))] }, role: { name: 'CUSTOMER' }, createdAt: { gte: from, lt: toExclusive } } }) : null;
@@ -291,29 +311,71 @@ export class ReportsService {
     let soldUnits = 0;
     let costedUnits = 0;
     let grossProfit = 0;
+    const productTotals = new Map<number, { productId: number; productName: string; units: number; salesTotal: number }>();
+    const branchProfit = new Map<number, { grossProfit: number; soldUnits: number; costedUnits: number }>();
+    const profitByDay = new Map<string, { grossProfit: number; soldUnits: number; costedUnits: number; returnedMargin: number; returnedUnits: number; returnedCostedUnits: number }>();
     for (const item of salesItems) {
       soldUnits += item.quantity;
+      const product = productTotals.get(item.product.id) ?? { productId: item.product.id, productName: item.product.name, units: 0, salesTotal: 0 };
+      product.units += item.quantity;
+      product.salesTotal += Number(item.unitPrice) * item.quantity;
+      productTotals.set(item.product.id, product);
+      const date = item.sales.createdAt.toISOString().slice(0, 10);
+      const day = profitByDay.get(date) ?? { grossProfit: 0, soldUnits: 0, costedUnits: 0, returnedMargin: 0, returnedUnits: 0, returnedCostedUnits: 0 };
+      day.soldUnits += item.quantity;
+      profitByDay.set(date, day);
+      const branch = branchProfit.get(item.sales.branchId) ?? { grossProfit: 0, soldUnits: 0, costedUnits: 0 };
+      branch.soldUnits += item.quantity;
       const unitCost = costFor(item.batch.purchaseItems);
-      if (unitCost === null) continue;
+      if (unitCost === null) {
+        branchProfit.set(item.sales.branchId, branch);
+        continue;
+      }
       costedUnits += item.quantity;
       grossProfit += (Number(item.unitPrice) - unitCost) * item.quantity;
+      day.costedUnits += item.quantity;
+      day.grossProfit += (Number(item.unitPrice) - unitCost) * item.quantity;
+      branch.costedUnits += item.quantity;
+      branch.grossProfit += (Number(item.unitPrice) - unitCost) * item.quantity;
+      branchProfit.set(item.sales.branchId, branch);
     }
     let returnedUnits = 0;
     let returnedCostedUnits = 0;
     let returnedMargin = 0;
     for (const item of returnItems) {
       returnedUnits += item.quantity;
+      const date = item.salesReturn.createdAt.toISOString().slice(0, 10);
+      const day = profitByDay.get(date) ?? { grossProfit: 0, soldUnits: 0, costedUnits: 0, returnedMargin: 0, returnedUnits: 0, returnedCostedUnits: 0 };
+      day.returnedUnits += item.quantity;
       const unitCost = costFor(item.salesItem.batch.purchaseItems);
-      if (unitCost === null) continue;
+      if (unitCost === null) {
+        profitByDay.set(date, day);
+        continue;
+      }
       returnedCostedUnits += item.quantity;
       returnedMargin += (Number(item.unitPrice) - unitCost) * item.quantity;
+      day.returnedCostedUnits += item.quantity;
+      day.returnedMargin += (Number(item.unitPrice) - unitCost) * item.quantity;
+      profitByDay.set(date, day);
     }
     const profitComplete = costedUnits === soldUnits && returnedCostedUnits === returnedUnits;
-    const daily = new Map<string, { sales: number; orders: number }>();
+    const daily = new Map<string, { sales: number; orders: number; units: number; returns: number }>();
     for (const sale of salesRows) {
       const date = sale.createdAt.toISOString().slice(0, 10);
-      const point = daily.get(date) ?? { sales: 0, orders: 0 };
+      const point = daily.get(date) ?? { sales: 0, orders: 0, units: 0, returns: 0 };
       point.sales += Number(sale.totalAmount);
+      daily.set(date, point);
+    }
+    for (const item of salesItems) {
+      const date = item.sales.createdAt.toISOString().slice(0, 10);
+      const point = daily.get(date) ?? { sales: 0, orders: 0, units: 0, returns: 0 };
+      point.units += item.quantity;
+      daily.set(date, point);
+    }
+    for (const item of returnsRows) {
+      const date = item.createdAt.toISOString().slice(0, 10);
+      const point = daily.get(date) ?? { sales: 0, orders: 0, units: 0, returns: 0 };
+      point.returns += Number(item.totalAmount);
       daily.set(date, point);
     }
     for (const order of orderRows) {
@@ -321,6 +383,18 @@ export class ReportsService {
       const point = daily.get(date) ?? { sales: 0, orders: 0 };
       point.orders += 1;
       daily.set(date, point);
+    }
+    const customerSales = new Map<number, number>();
+    for (const sale of salesRows) if (sale.userId !== null) customerSales.set(sale.userId, (customerSales.get(sale.userId) ?? 0) + 1);
+    const uniqueCustomers = customerSales.size;
+    const repeatCustomers = [...customerSales.values()].filter((count) => count > 1).length;
+    const purchasesByDay = new Map<string, { amount: number; count: number }>();
+    for (const purchase of purchasesRows) {
+      const date = purchase.createdAt.toISOString().slice(0, 10);
+      const point = purchasesByDay.get(date) ?? { amount: 0, count: 0 };
+      point.amount += Number(purchase.totalAmount);
+      point.count += 1;
+      purchasesByDay.set(date, point);
     }
     const staffByRole = new Map<string, number>();
     for (const member of staff) staffByRole.set(member.role.name, (staffByRole.get(member.role.name) ?? 0) + 1);
@@ -367,6 +441,9 @@ export class ReportsService {
         activeBranches: can('MANAGE_BRANCHES') ? activeBranches : null,
         activeSuppliers: can('VIEW_PURCHASES') ? activeSuppliers : null,
         newCustomers,
+        uniqueCustomers: can('VIEW_USERS') ? uniqueCustomers : null,
+        repeatCustomers: can('VIEW_USERS') ? repeatCustomers : null,
+        repeatCustomerRate: can('VIEW_USERS') && uniqueCustomers > 0 ? Math.round((repeatCustomers / uniqueCustomers) * 100) : can('VIEW_USERS') ? 0 : null,
         totalStockUnits: can('VIEW_BATCHES') ? totalUnits : null,
         reservedStockUnits: can('VIEW_BATCHES') ? reservedUnits : null,
         availableStockUnits: can('VIEW_BATCHES') ? Math.max(0, totalUnits - reservedUnits) : null,
@@ -377,7 +454,22 @@ export class ReportsService {
         purchaseTotal: can('VIEW_PURCHASES') ? purchases._sum.totalAmount?.toString() ?? '0' : null,
       },
       charts: {
-        salesTrend: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
+         salesTrend: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
+        profitTrend: [...profitByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({
+          date,
+          grossProfit: point.soldUnits === point.costedUnits ? Number(point.grossProfit.toFixed(2)) : null,
+          grossProfitAfterReturns: point.soldUnits === point.costedUnits && point.returnedUnits === point.returnedCostedUnits ? Number((point.grossProfit - point.returnedMargin).toFixed(2)) : null,
+        })),
+        purchasesTrend: [...purchasesByDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
+        returnsTrend: returnsRows.map((item) => ({ date: item.createdAt.toISOString().slice(0, 10), amount: Number(item.totalAmount) })),
+        topProducts: [...productTotals.values()].sort((a, b) => b.units - a.units).slice(0, 10),
+        branchProfit: [...branchProfit.entries()].map(([branchId, point]) => ({
+          branchId,
+          branchName: names.get(branchId) ?? 'فرع غير معروف',
+          grossProfit: point.soldUnits === point.costedUnits ? Number(point.grossProfit.toFixed(2)) : null,
+        })),
+        ordersByService: ordersByService.map((item) => ({ service: item.service, count: item._count._all })),
+        stockMovementsByType: can('VIEW_INVENTORY_MOVEMENTS') ? stockMovementsByType.map((item) => ({ type: item.type, count: item._count._all, quantity: item._sum.quantity ?? 0 })) : [],
         ordersByStatus: ordersByStatus.map((item) => ({ status: item.status, count: item._count._all })),
         salesByBranch: [...salesByBranchMap.entries()].map(([branchId, point]) => ({ branchId, branchName: names.get(branchId) ?? 'فرع غير معروف', ...point })),
         staffByRole: can('MANAGE_EMPLOYEES') ? [...staffByRole.entries()].map(([role, count]) => ({ role, count })) : [],
