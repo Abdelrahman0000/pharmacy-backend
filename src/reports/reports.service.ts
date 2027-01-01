@@ -336,9 +336,7 @@ export class ReportsService {
       const key = `${row.branchId}:${row.batch.productId}`;
       stockByProduct.set(key, (stockByProduct.get(key) ?? 0) + available);
     }
-    const outOfStockProducts = new Set(
-      branchProducts.filter((item) => (stockByProduct.get(`${item.branchId}:${item.productId}`) ?? 0) <= 0).map((item) => item.productId),
-    ).size;
+    const outOfStockProducts = branchProducts.filter((item) => (stockByProduct.get(`${item.branchId}:${item.productId}`) ?? 0) <= 0).length;
     const salesByBranchMap = new Map<number, { salesCount: number; salesTotal: number }>();
     for (const sale of salesRows) {
       const point = salesByBranchMap.get(sale.branchId) ?? { salesCount: 0, salesTotal: 0 };
