@@ -99,6 +99,38 @@ export class AccessControlService {
     });
   }
 
+  async getActiveJobTitlesForStaff(userId: number) {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        isActive: true,
+        role: {
+          select: {
+            name: true,
+            isActive: true,
+            permissions: { select: { permission: { select: { code: true } } } },
+          },
+        },
+      },
+    });
+
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    const canManageStaff = actor.role.name === 'COMPANY_OWNER' || actor.role.permissions.some(
+      (item) => item.permission.code === 'MANAGE_EMPLOYEES' || item.permission.code === 'MANAGE_BRANCH_MANAGERS',
+    );
+    if (!canManageStaff) {
+      throw new ForbiddenException('You are not allowed to view job titles');
+    }
+
+    return this.prisma.jobTitle.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
   async getJobTitles(userId: number) {
     await this.assertOwner(userId);
     return this.prisma.jobTitle.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }] });
