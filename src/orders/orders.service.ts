@@ -483,28 +483,28 @@ export class OrdersService {
       throw new ConflictException('Order status has changed');
     }
 
-    for (const allocation of allocations) {
-      const inventory = await tx.inventory.updateMany({
-        where: {
-          id: allocation.inventoryId,
-          branchId: order.branchId,
-          reservedQuantity: {
-            gte: allocation.quantity,
-          },
-        },
-        data: {
-          reservedQuantity: {
-            decrement: allocation.quantity,
-          },
-        },
-      });
+    const inventoryIds = [
+      ...new Set(allocations.map((allocation) => allocation.inventoryId)),
+    ].sort((a, b) => a - b);
 
-      if (inventory.count !== 1) {
+    for (const inventoryId of inventoryIds) {
+      const lockedInventory = await tx.$queryRaw<
+        Array<{ id: number; branchId: number }>
+      >(
+        Prisma.sql`SELECT "id", "branchId" FROM "Inventory" WHERE "id" = ${inventoryId} FOR UPDATE`,
+      );
+
+      if (
+        lockedInventory.length !== 1 ||
+        lockedInventory[0].branchId !== order.branchId
+      ) {
         throw new ConflictException(
-          'Inventory reservation could not be released',
+          'Inventory record is unavailable for this order branch',
         );
       }
+    }
 
+    for (const allocation of allocations) {
       const released = await tx.orderItemAllocation.updateMany({
         where: {
           id: allocation.id,
@@ -518,6 +518,35 @@ export class OrdersService {
 
       if (released.count !== 1) {
         throw new ConflictException('Order allocation has already changed');
+      }
+    }
+
+    for (const inventoryId of inventoryIds) {
+      const remainingReservations =
+        await tx.orderItemAllocation.aggregate({
+          where: {
+            inventoryId,
+            status: AllocationStatus.RESERVED,
+          },
+          _sum: {
+            quantity: true,
+          },
+        });
+
+      const inventory = await tx.inventory.updateMany({
+        where: {
+          id: inventoryId,
+          branchId: order.branchId,
+        },
+        data: {
+          reservedQuantity: remainingReservations._sum.quantity ?? 0,
+        },
+      });
+
+      if (inventory.count !== 1) {
+        throw new ConflictException(
+          'Inventory record could not be reconciled after releasing reservations',
+        );
       }
     }
 

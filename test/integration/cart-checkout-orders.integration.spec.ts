@@ -436,7 +436,11 @@ describe('CheckoutService.checkout', () => {
       prisma,
       (await prisma.role.findUniqueOrThrow({ where: { name: 'CUSTOMER' } })).id,
     );
-    const secondAddress = await createAddress(prisma, secondCustomer.id, fixture.zoneId);
+    const secondAddress = await createAddress(
+      prisma,
+      secondCustomer.id,
+      fixture.zoneId,
+    );
     await prisma.cart.create({
       data: {
         userId: secondCustomer.id,
@@ -505,6 +509,104 @@ describe('OrdersService lifecycle', () => {
         },
       }),
     ).toBe(1);
+  });
+
+  it('cancels a PENDING order when its inventory reservation counter has drifted', async () => {
+    const order = await placedOrder();
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+
+    await prisma.inventory.update({
+      where: { id: inventory.id },
+      data: { reservedQuantity: 40 },
+    });
+
+    const cancelled = await orders.cancelMine(fixture.customerId, order!.id);
+
+    expect(cancelled.status).toBe('CANCELLED');
+    const updatedInventory = await prisma.inventory.findUniqueOrThrow({
+      where: { id: inventory.id },
+    });
+    expect(updatedInventory.reservedQuantity).toBe(0);
+
+    const allocation = await prisma.orderItemAllocation.findFirstOrThrow({
+      where: { orderItem: { orderId: order!.id } },
+    });
+    expect(allocation.status).toBe('RELEASED');
+  });
+
+  it('preserves other orders reservations when reconciling a drifted inventory counter', async () => {
+    const firstOrder = await placedOrder();
+    const secondOrder = await placedOrder();
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+
+    await prisma.inventory.update({
+      where: { id: inventory.id },
+      data: { reservedQuantity: 40 },
+    });
+
+    await orders.cancelMine(fixture.customerId, firstOrder!.id);
+
+    const updatedInventory = await prisma.inventory.findUniqueOrThrow({
+      where: { id: inventory.id },
+    });
+    expect(updatedInventory.reservedQuantity).toBe(2);
+
+    const remainingAllocation =
+      await prisma.orderItemAllocation.findFirstOrThrow({
+        where: {
+          orderItem: { orderId: secondOrder!.id },
+          status: 'RESERVED',
+        },
+      });
+    expect(remainingAllocation.quantity).toBe(2);
+  });
+
+  it('keeps inventory reservations consistent when checkout races with cancellation', async () => {
+    const order = await placedOrder();
+    const secondCustomer = await createUser(
+      prisma,
+      (await prisma.role.findUniqueOrThrow({ where: { name: 'CUSTOMER' } })).id,
+    );
+    const secondAddress = await createAddress(prisma, secondCustomer.id, fixture.zoneId);
+    await prisma.cart.create({
+      data: {
+        userId: secondCustomer.id,
+        branchId: fixture.branchId,
+        items: { create: { productId: fixture.productId, quantity: 2 } },
+      },
+    });
+
+    const results = await Promise.allSettled([
+      orders.cancelMine(fixture.customerId, order!.id),
+      checkout.checkout(
+        secondCustomer.id,
+        `key-${uniqueSuffix()}`,
+        checkoutDto({ addressId: secondAddress.id }),
+      ),
+    ]);
+
+    expect(
+      results.every((result) => result.status === 'fulfilled'),
+    ).toBe(true);
+
+    const inventory = await prisma.inventory.findFirstOrThrow({
+      where: { branchId: fixture.branchId },
+    });
+    const activeReservations = await prisma.orderItemAllocation.aggregate({
+      where: {
+        inventoryId: inventory.id,
+        status: 'RESERVED',
+      },
+      _sum: { quantity: true },
+    });
+    expect(inventory.reservedQuantity).toBe(
+      activeReservations._sum.quantity ?? 0,
+    );
+    expect(inventory.reservedQuantity).toBe(2);
   });
 
   it('does not allow a customer to cancel another customer order', async () => {
