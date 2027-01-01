@@ -448,6 +448,7 @@ export class ReportsService {
       metrics: {
         salesTotal: sales._sum.totalAmount?.toString() ?? '0',
         returnsTotal: returns._sum.totalAmount?.toString() ?? '0',
+        returnsCount: returns._count._all,
         netSales: (Number(sales._sum.totalAmount ?? 0) - Number(returns._sum.totalAmount ?? 0)).toFixed(2),
         salesCount: sales._count._all,
         averageSale: sales._avg.totalAmount?.toString() ?? '0',
