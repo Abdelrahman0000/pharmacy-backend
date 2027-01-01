@@ -51,6 +51,7 @@ export class UsersService {
           },
           select: {
             branchId: true,
+            branch: { select: { name: true } },
           },
         },
       },
