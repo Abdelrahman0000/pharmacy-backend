@@ -687,6 +687,12 @@ describe('E2E delivery: cash collection', () => {
     });
 
     expect(order.paymentStatus).toBe('COLLECTED');
+
+    const trip = await prisma.deliveryTrip.findUniqueOrThrow({
+      where: { id: r.tripId },
+      select: { status: true },
+    });
+    expect(trip.status).toBe('RETURNING');
   });
 
   it('refuses cash collection before delivery', async () => {
