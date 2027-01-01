@@ -4,7 +4,7 @@ import { ForbiddenException, BadRequestException } from '@nestjs/common';
 import { ReportsService } from '../../src/reports/reports.service.js';
 import type { PrismaService } from '../../src/prisma/prisma.service.js';
 import { createClient, truncateAll } from './support/database.js';
-import { assignBranch, createBranch, createRole, createUser, dateOnly } from './support/factories.js';
+import { assignBranch, createBatch, createBranch, createInventory, createProduct, createRole, createUser, dateOnly } from './support/factories.js';
 
 const prisma = createClient();
 const reports = new ReportsService(prisma as unknown as PrismaService);
@@ -21,8 +21,14 @@ describe('ReportsService.dashboard', () => {
   it('returns a complete zero-filled date range and owner-wide active branch metrics', async () => {
     const ownerRole = await createRole(prisma, 'COMPANY_OWNER');
     const owner = await createUser(prisma, ownerRole.id);
+    const firstBranch = await createBranch(prisma);
     await createBranch(prisma);
-    await createBranch(prisma);
+    const employeeRole = await createRole(prisma, 'EMPLOYEE');
+    const employee = await createUser(prisma, employeeRole.id);
+    await assignBranch(prisma, employee.id, firstBranch.id);
+    const product = await createProduct(prisma);
+    const batch = await createBatch(prisma, product.id);
+    await createInventory(prisma, firstBranch.id, batch.id, 10, 2);
 
     const from = dateOnly(-2);
     const to = dateOnly(0);
@@ -34,15 +40,16 @@ describe('ReportsService.dashboard', () => {
     expect(result.from).toBe(from);
     expect(result.to).toBe(to);
     expect(result.metrics.activeBranches).toBe(2);
-    expect(result.metrics.activeStaff).toBe(0);
+    expect(result.metrics.activeStaff).toBe(1);
+    expect(result.metrics.inactiveBranches).toBe(0);
     expect(result.charts.salesTrend).toHaveLength(3);
     expect(result.charts.salesTrend).toEqual([
       { date: from, sales: 0, orders: 0, units: 0, returns: 0 },
       { date: middle, sales: 0, orders: 0, units: 0, returns: 0 },
       { date: to, sales: 0, orders: 0, units: 0, returns: 0 },
     ]);
-    expect(result.charts.staffByBranch).toEqual([]);
-    expect(result.charts.stockByBranch).toEqual([]);
+    expect(result.charts.staffByBranch).toEqual([{ branchId: firstBranch.id, branchName: firstBranch.name, count: 1 }]);
+    expect(result.charts.stockByBranch).toEqual([{ branchId: firstBranch.id, totalUnits: 10, reservedUnits: 2, availableUnits: 8, branchName: firstBranch.name }]);
   });
 
   it('rejects invalid branch filters and prevents access outside assigned branches', async () => {
