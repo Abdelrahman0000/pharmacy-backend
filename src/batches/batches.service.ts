@@ -109,15 +109,31 @@ export class BatchesService {
 
     this.assertCanView(actor);
 
-    return this.prisma.batch.findMany({
+    const batches = await this.prisma.batch.findMany({
       where: this.getBatchScope(actor),
       include: {
         product: true,
+        inventory: {
+          where: actor.role === 'COMPANY_OWNER'
+            ? { branch: { isActive: true } }
+            : { branchId: { in: actor.branchIds }, branch: { isActive: true } },
+          include: {
+            branch: { select: { id: true, name: true } },
+          },
+        },
       },
       orderBy: {
         id: 'asc',
       },
     });
+
+    return batches.map((batch) => ({
+      ...batch,
+      inventory: batch.inventory.map((item) => ({
+        ...item,
+        availableQuantity: Math.max(0, item.quantity - item.reservedQuantity),
+      })),
+    }));
   }
 
   async findOne(id: number, userId: number) {
