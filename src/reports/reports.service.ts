@@ -23,7 +23,7 @@ export class ReportsService {
       where: { id: userId },
       select: {
         isActive: true,
-        role: { select: { name: true, isActive: true } },
+        role: { select: { name: true, isActive: true, permissions: { where: { permission: { isActive: true } }, select: { permission: { select: { code: true } } } } } },
         branches: { where: { endedAt: null, branch: { isActive: true } }, select: { branchId: true } },
       },
     });
@@ -33,6 +33,8 @@ export class ReportsService {
     }
 
     const branchIds = actor.branches.map((item) => item.branchId);
+    const permissionCodes = new Set(actor.role.permissions.map((item) => item.permission.code));
+    const can = (permission: string) => actor.role.name === 'COMPANY_OWNER' || permissionCodes.has(permission);
     if (query.branchId !== undefined && (!Number.isInteger(query.branchId) || query.branchId <= 0)) {
       throw new BadRequestException('branchId must be a positive integer');
     }
@@ -214,7 +216,7 @@ export class ReportsService {
       }),
       this.prisma.sales.findMany({
         where: salesWhere,
-        select: { id: true, branchId: true, createdAt: true, totalAmount: true },
+        select: { id: true, userId: true, branchId: true, createdAt: true, totalAmount: true },
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.order.findMany({
@@ -251,7 +253,7 @@ export class ReportsService {
       this.prisma.branch.count({ where: { isActive: true, ...(scopedBranchIds ? { id: { in: scopedBranchIds } } : {}) } }),
       this.prisma.inventory.findMany({
         where: { ...(scopedBranchIds ? { branchId: { in: scopedBranchIds } } : {}), branch: { isActive: true } },
-        select: { quantity: true, reservedQuantity: true, batch: { select: { productId: true } } },
+        select: { branchId: true, quantity: true, reservedQuantity: true, batch: { select: { productId: true } } },
       }),
       this.prisma.branchProduct.findMany({
         where: { isAvailable: true, branch: { isActive: true, ...(scopedBranchIds ? { id: { in: scopedBranchIds } } : {}) } },
@@ -273,9 +275,7 @@ export class ReportsService {
         _sum: { totalAmount: true },
       }),
       this.prisma.supplier.count({ where: { isActive: true } }),
-      this.prisma.user.count({
-        where: { role: { name: 'CUSTOMER' }, createdAt: { gte: from, lt: toExclusive } },
-      }),
+      Promise.resolve(0),
       this.prisma.deliveryTrip.groupBy({
         by: ['status'],
         where: { createdAt: { gte: from, lt: toExclusive }, ...(scopedBranchIds ? { branchId: { in: scopedBranchIds } } : {}) },
@@ -284,6 +284,7 @@ export class ReportsService {
       }),
     ]);
 
+    const newCustomers = can('VIEW_USERS') ? await this.prisma.user.count({ where: { id: { in: [...new Set(salesRows.map((sale) => sale.userId).filter((id): id is number => id !== null))] }, role: { name: 'CUSTOMER' }, createdAt: { gte: from, lt: toExclusive } } }) : null;
     const costFor = (items: { quantity: number; unitCost: Prisma.Decimal }[]) => {
       const quantity = items.reduce((sum, item) => sum + item.quantity, 0);
       if (quantity === 0) return null;
@@ -332,11 +333,11 @@ export class ReportsService {
       const available = Math.max(0, row.quantity - row.reservedQuantity);
       totalUnits += row.quantity;
       reservedUnits += row.reservedQuantity;
-      const key = String(row.batch.productId);
+      const key = `${row.branchId}:${row.batch.productId}`;
       stockByProduct.set(key, (stockByProduct.get(key) ?? 0) + available);
     }
     const outOfStockProducts = new Set(
-      branchProducts.filter((item) => (stockByProduct.get(String(item.productId)) ?? 0) <= 0).map((item) => item.productId),
+      branchProducts.filter((item) => (stockByProduct.get(`${item.branchId}:${item.productId}`) ?? 0) <= 0).map((item) => item.productId),
     ).size;
     const salesByBranchMap = new Map<number, { salesCount: number; salesTotal: number }>();
     for (const sale of salesRows) {
@@ -366,25 +367,25 @@ export class ReportsService {
         grossProfitAfterReturns: profitComplete ? (grossProfit - returnedMargin).toFixed(2) : null,
         costCoveragePercent: soldUnits === 0 ? 100 : Math.round((costedUnits / soldUnits) * 100),
         orderCount: orderRows.length,
-        activeStaff: staff.length,
-        activeBranches,
-        activeSuppliers,
+        activeStaff: can('MANAGE_EMPLOYEES') ? staff.length : null,
+        activeBranches: can('MANAGE_BRANCHES') ? activeBranches : null,
+        activeSuppliers: can('VIEW_PURCHASES') ? activeSuppliers : null,
         newCustomers,
-        totalStockUnits: totalUnits,
-        reservedStockUnits: reservedUnits,
-        availableStockUnits: Math.max(0, totalUnits - reservedUnits),
-        expiredBatches,
-        expiringBatches,
-        outOfStockProducts,
-        purchaseCount: purchases._count._all,
-        purchaseTotal: purchases._sum.totalAmount?.toString() ?? '0',
+        totalStockUnits: can('VIEW_BATCHES') ? totalUnits : null,
+        reservedStockUnits: can('VIEW_BATCHES') ? reservedUnits : null,
+        availableStockUnits: can('VIEW_BATCHES') ? Math.max(0, totalUnits - reservedUnits) : null,
+        expiredBatches: can('VIEW_BATCHES') ? expiredBatches : null,
+        expiringBatches: can('VIEW_BATCHES') ? expiringBatches : null,
+        outOfStockProducts: can('VIEW_BATCHES') ? outOfStockProducts : null,
+        purchaseCount: can('VIEW_PURCHASES') ? purchases._count._all : null,
+        purchaseTotal: can('VIEW_PURCHASES') ? purchases._sum.totalAmount?.toString() ?? '0' : null,
       },
       charts: {
         salesTrend: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, point]) => ({ date, ...point })),
         ordersByStatus: ordersByStatus.map((item) => ({ status: item.status, count: item._count._all })),
         salesByBranch: [...salesByBranchMap.entries()].map(([branchId, point]) => ({ branchId, branchName: names.get(branchId) ?? 'فرع غير معروف', ...point })),
-        staffByRole: [...staffByRole.entries()].map(([role, count]) => ({ role, count })),
-        tripsByStatus: tripsByStatus.map((item) => ({ status: item.status, count: item._count._all })),
+        staffByRole: can('MANAGE_EMPLOYEES') ? [...staffByRole.entries()].map(([role, count]) => ({ role, count })) : [],
+        tripsByStatus: can('MANAGE_DELIVERY') ? tripsByStatus.map((item) => ({ status: item.status, count: item._count._all })) : [],
       },
     };
   }
