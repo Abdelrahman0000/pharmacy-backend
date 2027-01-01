@@ -615,4 +615,4 @@ The audit above is a historical snapshot and its original missing-item statement
 | GET | `/access-control/role-history` | Company owner only | Read the latest 200 role-change records |
 | GET | `/reports/summary` | `VIEW_SALES`; own branches or owner-wide | Summarize sales, returns, orders by status, and sales by branch for a date range |
 
-The corresponding pull requests are #39 (branch schedules), #40 (access control), and #41 (operational reports). Until merged, the endpoints above are not part of `main` and must not be treated as available in production.
+The corresponding pull requests are #39 (branch schedules) and #43 (access control plus operational reports). Until merged, the endpoints above are not part of `main` and must not be treated as available in production.
