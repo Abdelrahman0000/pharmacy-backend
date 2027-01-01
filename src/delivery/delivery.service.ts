@@ -985,6 +985,61 @@ export class DeliveryService {
   }
   // start trip
 
+  async findTrip(userId: number, tripId: number) {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        isActive: true,
+        role: { select: { name: true, isActive: true } },
+        branches: {
+          where: { endedAt: null, branch: { isActive: true } },
+          select: { branchId: true },
+        },
+      },
+    });
+
+    if (!actor || !actor.isActive || !actor.role.isActive) {
+      throw new ForbiddenException('User is inactive or unavailable');
+    }
+
+    if (!['BRANCH_MANAGER', 'MULTI_BRANCH_MANAGER', 'COMPANY_OWNER'].includes(actor.role.name)) {
+      throw new ForbiddenException('You are not allowed to view delivery trips');
+    }
+
+    const trip = await this.prisma.deliveryTrip.findUnique({
+      where: { id: tripId },
+      include: {
+        branch: { select: { id: true, name: true } },
+        driver: { select: { id: true, name: true, phone: true } },
+        deliveries: {
+          orderBy: { stopOrder: 'asc' },
+          omit: { otpHash: true },
+          include: {
+            order: {
+              select: {
+                id: true,
+                orderNumber: true,
+                status: true,
+                recipientName: true,
+                recipientPhone: true,
+                addressSnapshot: true,
+                totalAmount: true,
+                paymentMethod: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!trip) throw new NotFoundException('Delivery trip not found');
+    if (actor.role.name !== 'COMPANY_OWNER' && !actor.branches.some((item) => item.branchId === trip.branchId)) {
+      throw new ForbiddenException('You are not allowed to access this branch');
+    }
+
+    return trip;
+  }
+
   async findTrips(userId: number, branchId?: number) {
     const actor = await this.prisma.user.findUnique({
       where: { id: userId },
