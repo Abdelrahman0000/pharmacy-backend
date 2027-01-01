@@ -1,4 +1,6 @@
 import { Transform } from 'class-transformer';
+import { IsPhoneNumber } from 'class-validator';
+import { normalizeEgyptianPhone } from '../../common/validation/normalize-egyptian-phone.js';
 import {
   IsEmail,
   IsNotEmpty,
@@ -20,8 +22,9 @@ export class RegisterDto {
   @IsNotEmpty()
   email: string;
 
+  @Transform(({ value }) => normalizeEgyptianPhone(value))
   @IsString()
-  @IsNotEmpty()
+  @IsPhoneNumber('EG', { message: 'phone must be a valid Egyptian phone number' })
   phone: string;
 
   @IsString()
