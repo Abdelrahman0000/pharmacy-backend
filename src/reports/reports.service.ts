@@ -380,7 +380,7 @@ export class ReportsService {
     }
     for (const order of orderRows) {
       const date = order.placedAt.toISOString().slice(0, 10);
-      const point = daily.get(date) ?? { sales: 0, orders: 0 };
+      const point = daily.get(date) ?? { sales: 0, orders: 0, units: 0, returns: 0 };
       point.orders += 1;
       daily.set(date, point);
     }
