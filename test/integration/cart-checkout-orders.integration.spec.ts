@@ -436,7 +436,11 @@ describe('CheckoutService.checkout', () => {
       prisma,
       (await prisma.role.findUniqueOrThrow({ where: { name: 'CUSTOMER' } })).id,
     );
-    const secondAddress = await createAddress(prisma, secondCustomer.id, fixture.zoneId);
+    const secondAddress = await createAddress(
+      prisma,
+      secondCustomer.id,
+      fixture.zoneId,
+    );
     await prisma.cart.create({
       data: {
         userId: secondCustomer.id,
@@ -515,7 +519,7 @@ describe('OrdersService lifecycle', () => {
 
     await prisma.inventory.update({
       where: { id: inventory.id },
-      data: { reservedQuantity: 99 },
+      data: { reservedQuantity: 40 },
     });
 
     const cancelled = await orders.cancelMine(fixture.customerId, order!.id);
@@ -541,7 +545,7 @@ describe('OrdersService lifecycle', () => {
 
     await prisma.inventory.update({
       where: { id: inventory.id },
-      data: { reservedQuantity: 99 },
+      data: { reservedQuantity: 40 },
     });
 
     await orders.cancelMine(fixture.customerId, firstOrder!.id);
@@ -585,7 +589,9 @@ describe('OrdersService lifecycle', () => {
       ),
     ]);
 
-    expect(results.every((result) => result.status === 'fulfilled')).toBe(true);
+    expect(
+      results.every((result) => result.status === 'fulfilled'),
+    ).toBe(true);
 
     const inventory = await prisma.inventory.findFirstOrThrow({
       where: { branchId: fixture.branchId },
@@ -597,7 +603,9 @@ describe('OrdersService lifecycle', () => {
       },
       _sum: { quantity: true },
     });
-    expect(inventory.reservedQuantity).toBe(activeReservations._sum.quantity ?? 0);
+    expect(inventory.reservedQuantity).toBe(
+      activeReservations._sum.quantity ?? 0,
+    );
     expect(inventory.reservedQuantity).toBe(2);
   });
 
